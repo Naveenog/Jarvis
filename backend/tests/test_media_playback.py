@@ -72,6 +72,34 @@ class MediaPlaybackTests(unittest.IsolatedAsyncioTestCase):
         tools.MEDIA_LAST_TITLE = ""
         self.temp.cleanup()
 
+    async def test_long_playlist_queues_every_track(self) -> None:
+        self.db.create_playlist("Long", [f"Song {index}" for index in range(60)])
+
+        async def resolve(track: str) -> str:
+            return f"url:{track}"
+
+        resolver = AsyncMock(side_effect=resolve)
+        ensure = AsyncMock(return_value=True)
+        command = MagicMock(return_value="ok")
+        start_queue = MagicMock()
+        with (
+            patch.object(tools, "_resolve_playlist_track", resolver),
+            patch.object(tools, "_ensure_mpv", ensure),
+            patch.object(tools, "_mpv_command", command),
+            patch.object(
+                tools, "_mpv_playback_confirmed", new=AsyncMock(return_value=True)
+            ),
+            patch.object(
+                tools, "_ensure_audio_audible", new=AsyncMock(return_value="")
+            ),
+            patch.object(tools, "_start_media_monitor"),
+            patch.object(tools, "_start_playlist_queue", start_queue),
+        ):
+            result = await tools.tool_play_playlist({"name": "Long"})
+
+        self.assertIn("Queuing 59 more", result)
+        self.assertEqual(len(start_queue.call_args.args[1]), 59)
+
     async def test_playlist_filters_banned_placeholders_and_duplicates(self) -> None:
         self.db.create_playlist(
             "Mix",

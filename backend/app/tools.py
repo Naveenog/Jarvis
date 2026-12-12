@@ -2031,7 +2031,6 @@ async def tool_play_playlist(args: dict) -> str:
                 "Never Play list, so I didn't play it."
             )
         return f"Playlist '{playlist['name']}' has no playable tracks. Add songs first."
-    tracks = tracks[:50]
     if _as_bool(args.get("shuffle"), False):
         random.shuffle(tracks)
     audio_note = await _ensure_audio_audible()
