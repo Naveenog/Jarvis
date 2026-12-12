@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import unittest
-
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+from app import tools
 from app.tools import (
     _approval_args,
     _as_bool,
@@ -113,6 +114,49 @@ class YouTubeModeTests(unittest.TestCase):
 
     def test_video_word_beats_music_word(self) -> None:
         self.assertFalse(_youtube_audio_only("Kun Faya Kun music video", True))
+
+
+class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_open_url_uses_brave(self) -> None:
+        spawn = MagicMock()
+        with (
+            patch.object(
+                tools.shutil,
+                "which",
+                side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None,
+            ),
+            patch.object(tools, "_spawn", spawn),
+        ):
+            result = await tools.tool_open_url({"url": "https://example.com"})
+
+        spawn.assert_called_once_with(["/usr/bin/brave", "https://example.com"])
+        self.assertIn("Brave", result)
+
+    async def test_open_url_falls_back_when_brave_is_missing(self) -> None:
+        spawn = MagicMock()
+        with (
+            patch.object(tools.shutil, "which", return_value=None),
+            patch.object(tools, "_spawn", spawn),
+        ):
+            result = await tools.tool_open_url({"url": "https://example.com"})
+
+        spawn.assert_called_once_with(["xdg-open", "https://example.com"])
+        self.assertIn("default browser", result)
+
+    async def test_open_app_browser_alias_uses_brave(self) -> None:
+        spawn = MagicMock()
+        with (
+            patch.object(
+                tools.shutil,
+                "which",
+                side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None,
+            ),
+            patch.object(tools, "_spawn", spawn),
+        ):
+            result = await tools.tool_open_app({"name": "browser"})
+
+        spawn.assert_called_once_with(["brave"])
+        self.assertIn("Opened browser", result)
 
 
 if __name__ == "__main__":

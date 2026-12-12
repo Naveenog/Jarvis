@@ -58,6 +58,9 @@ APP_ALIASES = {
     "obsidian": "obsidian",
     "files": "nautilus",
     "file manager": "nautilus",
+    "browser": "brave",
+    "web browser": "brave",
+    "default browser": "brave",
 }
 MPV_SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "jarvis-mpv.sock"
 # mpv does not speak MPRIS on its own. The desktop bar (Quickshell/ii) reads
@@ -85,6 +88,9 @@ BROWSER_CLASSES = {
     "zen",
     "zen-browser",
 }
+# Jarvis always opens web content in Brave unless the user explicitly asks for
+# another browser through open_app. Keep the fallbacks for distro packaging.
+BRAVE_COMMANDS = ("brave", "brave-browser", "brave-browser-stable")
 YOUTUBE_MUSIC_WORDS = re.compile(r"\b(song|music|audio|track|playlist|album|remix)\b", re.IGNORECASE)
 YOUTUBE_VIDEO_WORDS = re.compile(
     r"\b(video|movie|film|trailer|teaser|episode|watch|documentary)\b",
@@ -182,6 +188,25 @@ def _spawn(args: list[str]) -> None:
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+def _browser_binary() -> str | None:
+    """Return the Brave executable Jarvis should use for web content."""
+    for name in BRAVE_COMMANDS:
+        binary = shutil.which(name)
+        if binary:
+            return binary
+    return None
+
+
+def _open_in_browser(target: str) -> str:
+    """Open a URL or local web file in Brave, falling back to xdg-open."""
+    brave = _browser_binary()
+    if brave:
+        _spawn([brave, target])
+        return "Brave"
+    _spawn(["xdg-open", target])
+    return "the default browser"
 
 
 def _mpv_mpris_plugin() -> Path | None:
@@ -790,8 +815,8 @@ async def tool_open_url(args: dict) -> str:
     url = (args.get("url") or "").strip()
     if not re.match(r"^https?://", url):
         raise ValueError("Only http(s) URLs are allowed")
-    _spawn(["xdg-open", url])
-    return f"Opened {url}"
+    browser = _open_in_browser(url)
+    return f"Opened {url} in {browser}."
 
 
 def _html_text(fragment: str) -> str:
@@ -1163,8 +1188,11 @@ async def tool_play_youtube(args: dict) -> str:
 
     if not url:
         search_url = "https://www.youtube.com/results?search_query=" + quote_plus(query)
-        _spawn(["xdg-open", search_url])
-        return f"I couldn't resolve '{query}' to a video, so I opened the YouTube search results."
+        browser = _open_in_browser(search_url)
+        return (
+            f"I couldn't resolve '{query}' to a video, so I opened the YouTube "
+            f"search results in {browser}."
+        )
 
     _cancel_media_queue()
     if await _ensure_mpv(url, audio_only):
@@ -1183,7 +1211,7 @@ async def tool_play_youtube(args: dict) -> str:
         await _begin_media(job_id)
         _start_media_monitor(job_id)
         return f"Playing '{query}' on YouTube ({kind}). Use media_control to pause, play, skip, or stop."
-    _spawn(["xdg-open", url])
+    browser = _open_in_browser(url)
     overlay.set_job(
         job_id=_media_job_id(),
         kind="media",
@@ -1192,7 +1220,7 @@ async def tool_play_youtube(args: dict) -> str:
         status="running",
     )
     overlay.finish_job("done", title="Opened in browser", detail=query)
-    return f"Opened '{query}' on YouTube in the browser."
+    return f"Opened '{query}' on YouTube in {browser}."
 
 
 async def tool_media_control(args: dict) -> str:
@@ -2179,6 +2207,9 @@ async def tool_open_path(args: dict) -> str:
                 return f"I won't launch executable file {path}. Use open_app for applications."
         except OSError:
             pass
+    if path.suffix.lower() in {".html", ".htm", ".xhtml"}:
+        browser = _open_in_browser(str(path))
+        return f"Opened {path} in {browser}."
     _spawn(["xdg-open", str(path)])
     return f"Opened {path}."
 
@@ -2521,7 +2552,7 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "open_url",
-        "Open a URL in the default browser.",
+        "Open a URL in Brave, Jarvis's default browser.",
         _p({"url": {"type": "string", "description": "http or https URL"}}, ["url"]),
         tool_open_url,
     ),

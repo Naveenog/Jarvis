@@ -373,7 +373,7 @@ turn so the microphone does not record Jarvis's own speech.
 
 | Tool | Risk | What it does |
 | --- | --- | --- |
-| `open_app`, `open_url` | safe | Launch applications / browser |
+| `open_app`, `open_url` | safe | Launch applications / open URLs in Brave |
 | `play_youtube` | safe | Resolve a song/video with `yt-dlp` and play it in `mpv` |
 | `research_report` | safe | Search, fetch sources, write a cited report, and export it |
 | `create_playlist`, `add_to_playlist`, `list_playlists`, `play_playlist` | safe | Local playlist management and playback |
@@ -677,8 +677,8 @@ work, and `int8` with 12 CPU threads takes about 2-3 seconds for a short clip.
 "ytsearch1:me at the zoo"` and `mpv --version`. Jarvis plays through
 `$XDG_RUNTIME_DIR/jarvis-mpv.sock` and automatically removes a stale socket after an
 mpv crash or a video that becomes unavailable. If mpv can't start, it opens the YouTube
-URL in the default browser; pause/resume then falls back to `playerctl` or YouTube's
-keyboard shortcuts.
+URL in Brave; pause/resume then falls back to `playerctl` or YouTube's keyboard
+shortcuts.
 
 **A document is written but no DOCX/PDF appears** — install LibreOffice
 (`libreoffice-fresh`) so `soffice` is on `PATH`. The editable Markdown source is always
