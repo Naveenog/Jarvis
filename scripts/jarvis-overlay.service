@@ -1,0 +1,19 @@
+[Unit]
+Description=Jarvis desktop overlay
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=QT_QPA_PLATFORM=wayland
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/qs -n --log-times -p %h/jarvis/overlay
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+StandardOutput=append:%t/jarvis-overlay.log
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

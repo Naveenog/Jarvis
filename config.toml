@@ -1,0 +1,57 @@
+# Jarvis configuration
+# Changes require a backend restart.
+
+[server]
+host = "127.0.0.1"
+port = 8765
+
+[llm]
+provider = "ollama"        # "ollama" or "lmstudio"
+model = "llama3.1:8b"      # any model available in the chosen provider
+temperature = 0.6
+max_tool_rounds = 6
+# The full system prompt plus tool schemas is several thousand tokens. A 4096
+# context truncates it and makes small local models emit raw JSON or hallucinate.
+num_ctx = 8192
+max_output_tokens = 2048
+# Documents and research reports need more room than a spoken answer.
+document_max_output_tokens = 4096
+# Hard stop for a hung model/tool turn. Set 0 to disable.
+turn_timeout_seconds = 240
+
+[ollama]
+base_url = "http://127.0.0.1:11434"
+
+[lmstudio]
+base_url = "http://127.0.0.1:1234"
+
+[stt]
+model = "medium"           # tiny | base | small | medium | large-v3-turbo
+device = "auto"            # auto | cuda | cpu
+compute_type = "int8"      # int8 | int8_float16 | float16 | float32
+cpu_threads = 12           # decoder/encoder threads when running on CPU
+language = "auto"          # auto | en | ta
+languages = ["en", "ta"]   # in auto mode, choose the best match among these
+beam_size = 5              # 1 = fastest, 5 = much better accuracy
+interim = false
+
+[tts]
+enabled = true
+en_voice = "voices/en_US-ryan-high.onnx"
+ta_voice = "voices/ta_IN-google-medium.onnx"
+volume = 1.0
+
+[tools]
+allowed_roots = ["~"]
+approval_timeout_seconds = 120
+
+[keywords]
+# Optional wake word / literal shortcuts handled in the UI
+push_to_talk = "Copilot key (Super+Shift+F23)"
+
+[hotkeys]
+# Read /dev/input directly so the two Shift keys can be distinguished.
+# Copilot = push-to-talk, Copilot + Right Shift = toggle continuous conversation.
+# Right Alt is reserved for the external server-activation chord
+# (Copilot + Right Alt + Right Shift), which is handled by jarvis-hotkey.service.
+enabled = true

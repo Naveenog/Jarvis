@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg: #05080b;
+  --panel: rgba(9, 16, 21, 0.72);
+  --line: rgba(103, 232, 249, 0.12);
+  --cyan: #67e8f9;
+  --cyan-soft: rgba(103, 232, 249, 0.16);
+  --amber: #fbbf24;
+  --violet: #a78bfa;
+  --green: #34d399;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: #dbeafe;
+  font-family:
+    "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::selection {
+  background: rgba(103, 232, 249, 0.25);
+}
+
+.grid-backdrop {
+  background-image:
+    linear-gradient(rgba(103, 232, 249, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(103, 232, 249, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse at 50% 20%, black 0%, transparent 72%);
+}
+
+.scanlines::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.012) 0px,
+    rgba(255, 255, 255, 0.012) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  pointer-events: none;
+}
+
+/* ---------------- orb ---------------- */
+
+.orb {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 0 28px rgba(34, 211, 238, 0.18));
+  transition: filter 0.4s ease;
+}
+
+.orb[data-state="speaking"] {
+  filter: drop-shadow(0 0 44px rgba(34, 211, 238, 0.4));
+}
+.orb[data-state="thinking"] {
+  filter: drop-shadow(0 0 40px rgba(167, 139, 250, 0.35));
+}
+.orb[data-state="listening"] {
+  filter: drop-shadow(0 0 40px rgba(52, 211, 153, 0.35));
+}
+
+.orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(103, 232, 249, 0.28);
+}
+.orb-ring:nth-child(1) {
+  inset: 8%;
+  animation: spin 14s linear infinite;
+  border-style: dashed;
+  border-color: rgba(103, 232, 249, 0.35);
+}
+.orb-ring:nth-child(2) {
+  inset: 20%;
+  animation: spin 9s linear infinite reverse;
+  border-color: rgba(103, 232, 249, 0.2);
+}
+.orb-ring:nth-child(3) {
+  inset: 31%;
+  animation: breathe 4s ease-in-out infinite;
+  border-color: rgba(103, 232, 249, 0.32);
+}
+
+.orb-core {
+  position: relative;
+  width: 42%;
+  height: 42%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 35% 30%, #e0feff 0%, #67e8f9 34%, #0e7490 72%, #082f49 100%);
+  box-shadow:
+    0 0 24px rgba(103, 232, 249, 0.65),
+    0 0 70px rgba(34, 211, 238, 0.35),
+    inset 0 0 18px rgba(255, 255, 255, 0.5);
+  transition: transform 0.08s linear, box-shadow 0.3s ease;
+}
+
+.orb[data-state="thinking"] .orb-core {
+  background: radial-gradient(circle at 35% 30%, #f5f3ff 0%, #c4b5fd 34%, #6d28d9 72%, #2e1065 100%);
+  box-shadow: 0 0 26px rgba(167, 139, 250, 0.7), 0 0 80px rgba(139, 92, 246, 0.35);
+  animation: core-pulse 1.6s ease-in-out infinite;
+}
+.orb[data-state="listening"] .orb-core {
+  background: radial-gradient(circle at 35% 30%, #ecfdf5 0%, #6ee7b7 34%, #047857 72%, #022c22 100%);
+  box-shadow: 0 0 26px rgba(52, 211, 153, 0.7), 0 0 80px rgba(16, 185, 129, 0.32);
+}
+.orb[data-state="speaking"] .orb-core {
+  animation: core-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+@keyframes core-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+/* ---------------- misc ---------------- */
+
+.stream-cursor::after {
+  content: "▍";
+  margin-left: 2px;
+  color: var(--cyan);
+  animation: blink 1s steps(2) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(103, 232, 249, 0.22) transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(103, 232, 249, 0.22);
+  border-radius: 999px;
+}
+
+textarea {
+  field-sizing: content;
+}
+
+.fade-in {
+  animation: fade-in 0.25s ease both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-in {
+  animation: toast-in 0.22s ease both;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

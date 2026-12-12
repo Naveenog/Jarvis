@@ -1,0 +1,13 @@
+[Unit]
+Description=Jarvis activation hotkey (Copilot + Right Alt + Right Shift)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/jarvis/.venv/bin/python %h/jarvis/scripts/server-hotkey.py
+Restart=always
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

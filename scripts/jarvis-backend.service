@@ -1,0 +1,20 @@
+[Unit]
+Description=Jarvis backend
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/jarvis/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=-%h/jarvis/.venv/bin/python %h/jarvis/scripts/mic-gain.py
+ExecStart=%h/jarvis/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+StandardOutput=append:%t/jarvis-server.log
+StandardError=inherit
+
+[Install]
+WantedBy=default.target
