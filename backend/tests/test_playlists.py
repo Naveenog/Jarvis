@@ -55,6 +55,61 @@ class PlaylistDatabaseTests(unittest.TestCase):
         )
         self.assertEqual(tracks, ["Kun Faya Kun A R Rahman"])
 
+    def test_loose_name_matches_playlist(self) -> None:
+        self.db.create_playlist("Hiphop tamil", ["A", "B"])
+        for name in (
+            "Hip Hop Tamil Playlist",
+            "hiphop tamil",
+            "Hip-Hop Tamil",
+            "Tamil Hip Hop",
+        ):
+            playlist = self.db.get_playlist(name)
+            self.assertIsNotNone(playlist, name)
+            assert playlist is not None
+            self.assertEqual(playlist["name"], "Hiphop tamil", name)
+
+    def test_loose_name_does_not_match_unrelated_playlist(self) -> None:
+        self.db.create_playlist("Hiphop tamil", ["A"])
+        self.assertIsNone(self.db.get_playlist("Hip Hop Malayalam"))
+
+    def test_create_reuses_normalized_name(self) -> None:
+        self.db.create_playlist("Hiphop tamil", ["Old"])
+        updated = self.db.create_playlist("Hip Hop Tamil Playlist", ["New"])
+        self.assertEqual(updated["name"], "Hiphop tamil")
+        self.assertEqual(updated["tracks"], ["New"])
+        self.assertEqual(len(self.db.list_playlists()), 1)
+
+    def test_ambiguous_playlist_name_asks_for_a_choice(self) -> None:
+        import sqlite3
+        import time
+
+        now = time.time()
+        con = sqlite3.connect(self.db.path)
+        with con:
+            con.execute(
+                "INSERT INTO playlists(name, tracks, created_at, updated_at) VALUES(?,?,?,?)",
+                ("Hiphop tamil", "[]", now, now),
+            )
+            con.execute(
+                "INSERT INTO playlists(name, tracks, created_at, updated_at) VALUES(?,?,?,?)",
+                ("Hip Hop Tamil", "[]", now, now),
+            )
+        con.close()
+
+        self.assertIsNone(self.db.get_playlist("Hip-Hop Tamil"))
+        matches = self.db.find_playlists("Hip-Hop Tamil")
+        self.assertEqual(
+            sorted(item["name"] for item in matches),
+            ["Hip Hop Tamil", "Hiphop tamil"],
+        )
+        with self.assertRaises(ValueError):
+            self.db.add_playlist_tracks("Hip-Hop Tamil", ["New"])
+
+    def test_delete_requires_a_confident_match(self) -> None:
+        self.db.create_playlist("Hiphop tamil", ["A"])
+        self.assertIsNone(self.db.delete_playlist("Hip Hop Malayalam"))
+        self.assertIsNotNone(self.db.delete_playlist("Hip-Hop Tamil"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
+import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +14,24 @@ from .config import DATA_DIR
 
 
 class Database:
+    _PLAYLIST_FILLER = {
+        "playlist",
+        "playlists",
+        "list",
+        "songs",
+        "song",
+        "music",
+        "mix",
+        "collection",
+        "my",
+        "our",
+        "the",
+        "a",
+        "an",
+        "of",
+        "for",
+    }
+
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or (DATA_DIR / "jarvis.db")
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,21 +151,91 @@ class Database:
             "updated_at": float(row["updated_at"]),
         }
 
+    @staticmethod
+    def _playlist_words(value: str) -> list[str]:
+        text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+        return re.findall(r"[^\W_]+", text, re.UNICODE)
+
+    @classmethod
+    def _playlist_key(cls, value: str) -> str:
+        words = cls._playlist_words(value)
+        meaningful = [word for word in words if word not in cls._PLAYLIST_FILLER]
+        return "".join(meaningful or words)
+
+    @classmethod
+    def playlist_match_score(cls, query: str, stored: str) -> float:
+        """Score a loose playlist name match from 0 to 1.
+
+        Collapsing whitespace, punctuation, and generic words makes
+        "Hiphop tamil" match "Hip Hop Tamil Playlist" without matching an
+        unrelated playlist that merely shares a short word.
+        """
+        q_words = cls._playlist_words(query)
+        s_words = cls._playlist_words(stored)
+        q_meaning = [word for word in q_words if word not in cls._PLAYLIST_FILLER]
+        s_meaning = [word for word in s_words if word not in cls._PLAYLIST_FILLER]
+        q_meaning = q_meaning or q_words
+        s_meaning = s_meaning or s_words
+        q_key = "".join(q_meaning)
+        s_key = "".join(s_meaning)
+        if not q_key or not s_key:
+            return 0.0
+        if q_key == s_key:
+            return 1.0
+        if "".join(sorted(q_meaning)) == "".join(sorted(s_meaning)):
+            return 0.99
+
+        q_set, s_set = set(q_meaning), set(s_meaning)
+        if q_set and q_set <= s_set:
+            return 0.85 + 0.12 * (len(q_set) / len(s_set))
+        if s_set and s_set <= q_set:
+            return 0.85 + 0.12 * (len(s_set) / len(q_set))
+        if len(q_key) >= 4 and q_key in s_key:
+            return 0.78 + 0.15 * (len(q_key) / len(s_key))
+        if len(s_key) >= 4 and s_key in q_key:
+            return 0.78 + 0.15 * (len(s_key) / len(q_key))
+
+        ratio = SequenceMatcher(None, q_key, s_key).ratio()
+        if ratio >= 0.72:
+            return 0.55 + 0.28 * ratio
+        if q_set & s_set:
+            jaccard = len(q_set & s_set) / len(q_set | s_set)
+            if jaccard >= 0.5:
+                return 0.4 + 0.35 * jaccard
+        return 0.0
+
+    def _ranked_playlists(self, name: str) -> list[tuple[float, dict]]:
+        clean = " ".join(str(name or "").split())[:120]
+        if not clean:
+            return []
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM playlists").fetchall()
+        scored: list[tuple[float, dict]] = []
+        for row in rows:
+            playlist = self._playlist_from_row(row)
+            score = self.playlist_match_score(clean, playlist["name"])
+            if score >= 0.72:
+                scored.append((score, playlist))
+        scored.sort(key=lambda item: (-item[0], item[1]["name"].casefold()))
+        return scored
+
+    def find_playlists(self, name: str, limit: int = 5) -> list[dict]:
+        """Return plausible playlists for a misspelled or reworded name."""
+        return [playlist for _, playlist in self._ranked_playlists(name)[: max(1, limit)]]
+
     def create_playlist(self, name: str, tracks: list[str] | None = None) -> dict:
         clean = " ".join(str(name or "").split())[:120]
         if not clean:
             raise ValueError("playlist name is required")
         clean_tracks = [str(track).strip() for track in (tracks or []) if str(track).strip()]
         now = time.time()
+        existing = self.get_playlist(clean, fuzzy=False)
         with self._lock, self._conn:
-            row = self._conn.execute(
-                "SELECT id FROM playlists WHERE name = ?", (clean,)
-            ).fetchone()
-            if row:
-                playlist_id = int(row["id"])
+            if existing:
+                playlist_id = existing["id"]
                 self._conn.execute(
-                    "UPDATE playlists SET name=?, tracks=?, updated_at=? WHERE id=?",
-                    (clean, json.dumps(clean_tracks), now, playlist_id),
+                    "UPDATE playlists SET tracks=?, updated_at=? WHERE id=?",
+                    (json.dumps(clean_tracks), now, playlist_id),
                 )
             else:
                 cur = self._conn.execute(
@@ -157,7 +248,9 @@ class Database:
             ).fetchone()
         return self._playlist_from_row(row)
 
-    def get_playlist(self, name: str) -> dict | None:
+    def get_playlist(
+        self, name: str, fuzzy: bool = True, min_score: float = 0.72
+    ) -> dict | None:
         clean = " ".join(str(name or "").split())[:120]
         if not clean:
             return None
@@ -165,16 +258,31 @@ class Database:
             row = self._conn.execute(
                 "SELECT * FROM playlists WHERE name = ? COLLATE NOCASE", (clean,)
             ).fetchone()
-            if row is None:
-                row = self._conn.execute(
-                    "SELECT * FROM playlists WHERE name LIKE ? COLLATE NOCASE ORDER BY id LIMIT 1",
-                    (f"%{clean}%",),
-                ).fetchone()
-        return self._playlist_from_row(row) if row else None
+        if row:
+            return self._playlist_from_row(row)
+        ranked = self._ranked_playlists(clean)
+        if not ranked:
+            return None
+        if not fuzzy:
+            exact = [playlist for score, playlist in ranked if score >= 0.999]
+            return exact[0] if len(exact) == 1 else None
+        top_score, top = ranked[0]
+        if top_score < min_score:
+            return None
+        if len(ranked) > 1 and top_score - ranked[1][0] < 0.08:
+            return None
+        return top
 
     def add_playlist_tracks(self, name: str, tracks: list[str]) -> dict:
-        playlist = self.get_playlist(name)
+        playlist = self.get_playlist(name, min_score=0.9)
         if playlist is None:
+            matches = self.find_playlists(name)
+            if matches:
+                names = ", ".join(f"'{item['name']}'" for item in matches)
+                raise ValueError(
+                    f"I found more than one playlist matching '{name}': {names}. "
+                    "Please use the exact name."
+                )
             return self.create_playlist(name, tracks)
         merged = playlist["tracks"] + [
             str(track).strip() for track in tracks if str(track).strip()
@@ -197,7 +305,7 @@ class Database:
         return [self._playlist_from_row(row) for row in rows]
 
     def delete_playlist(self, name: str) -> dict | None:
-        playlist = self.get_playlist(name)
+        playlist = self.get_playlist(name, min_score=0.9)
         if playlist is None:
             return None
         with self._lock, self._conn:

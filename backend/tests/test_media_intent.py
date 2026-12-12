@@ -109,6 +109,40 @@ class MediaIntentTests(unittest.TestCase):
         self.assertEqual(intent.action, "play")
         self.assertEqual(intent.query, "music")
 
+    def test_play_playlist_name_variants(self) -> None:
+        cases = {
+            "Play the Hip Hop Tamil playlist.": "Hip Hop Tamil",
+            "Play playlist Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play my playlist called Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play my Hiphop tamil playlist.": "Hiphop tamil",
+            "Stream the playlist named Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play me the playlist which has been saved as Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play the playlist stored as Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play the hip-hop Tamil playlist which has been saved in the backend.": "hip-hop Tamil",
+            "Play the Hip Hop Tamil playlist saved in the backend.": "Hip Hop Tamil",
+            "Play the playlist which is called Hip Hop Tamil.": "Hip Hop Tamil",
+        }
+        for text, expected in cases.items():
+            intent = classify_media_request(text)
+            self.assertIsNotNone(intent, text)
+            assert intent is not None
+            self.assertEqual(intent.action, "playlist", text)
+            self.assertEqual(intent.query, expected, text)
+
+    def test_playlist_shuffle_is_detected(self) -> None:
+        intent = classify_media_request("Shuffle my Hip Hop Tamil playlist.")
+        self.assertIsNotNone(intent)
+        assert intent is not None
+        self.assertEqual(intent.action, "playlist")
+        self.assertTrue(intent.shuffle)
+
+    def test_playlist_without_name_asks_which(self) -> None:
+        for text in ("Play the playlist.", "Play the playlist on the backend."):
+            intent = classify_media_request(text)
+            self.assertIsNotNone(intent, text)
+            assert intent is not None
+            self.assertEqual(intent.action, "clarify", text)
+
     def test_control_commands(self) -> None:
         pause = classify_media_request("Pause the music.")
         self.assertIsNotNone(pause)

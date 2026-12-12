@@ -1878,6 +1878,23 @@ def _playlist_line(playlist: dict, limit: int = 6) -> str:
     )
 
 
+def _playlist_not_found(name: str) -> str:
+    matches = db.find_playlists(name, limit=5)
+    if len(matches) == 1:
+        return (
+            f"I couldn't quite match '{name}'. Did you mean "
+            f"'{matches[0]['name']}'?"
+        )
+    if matches:
+        names = ", ".join(f"'{item['name']}'" for item in matches)
+        return (
+            f"I found more than one playlist that could match '{name}': {names}. "
+            "Which one did you mean?"
+        )
+    names = ", ".join(item["name"] for item in db.list_playlists()) or "none"
+    return f"No playlist named '{name}'. Available playlists: {names}."
+
+
 async def tool_create_playlist(args: dict) -> str:
     name = " ".join(str(args.get("name") or "").split())
     if not name:
@@ -1916,29 +1933,39 @@ async def tool_delete_playlist(args: dict) -> str:
         raise ValueError("playlist name is required")
     removed = db.delete_playlist(name)
     if removed is None:
-        names = ", ".join(item["name"] for item in db.list_playlists()) or "none"
-        return f"No playlist named '{name}'. Available playlists: {names}."
+        return _playlist_not_found(name)
     return f"Deleted playlist '{removed['name']}' ({len(removed['tracks'])} track(s))."
 
 
-async def _queue_playlist_tracks(job_id: str, tracks: list[str]) -> None:
+async def _queue_playlist_tracks(
+    job_id: str, tracks: list[str], known: dict[int, str] | None = None
+) -> None:
     """Resolve and append later playlist tracks without blocking the reply."""
     chunk_size = 4
+    known = known or {}
     try:
         for start in range(0, len(tracks), chunk_size):
             if not _media_job_current(job_id):
                 return
             chunk = tracks[start : start + chunk_size]
-            results = await asyncio.gather(
-                *(_resolve_playlist_track(track) for track in chunk),
-                return_exceptions=True,
-            )
+            urls: list[str | None] = [
+                known.get(start + offset) for offset in range(len(chunk))
+            ]
+            missing = [offset for offset, url in enumerate(urls) if not url]
+            if missing:
+                results = await asyncio.gather(
+                    *(_resolve_playlist_track(chunk[offset]) for offset in missing),
+                    return_exceptions=True,
+                )
+                for offset, item in zip(missing, results):
+                    if isinstance(item, str) and item:
+                        urls[offset] = item
             if not _media_job_current(job_id):
                 return
-            for item in results:
+            for item in urls:
                 if not _media_job_current(job_id):
                     return
-                if not isinstance(item, str) or not item:
+                if not item:
                     continue
                 await asyncio.to_thread(
                     _mpv_command, ["loadfile", item, "append-play"]
@@ -1975,11 +2002,15 @@ def _start_url_queue(job_id: str, urls: list[str]) -> None:
         MEDIA_QUEUE_TASK = asyncio.create_task(_queue_media_urls(job_id, urls))
 
 
-def _start_playlist_queue(job_id: str, tracks: list[str]) -> None:
+def _start_playlist_queue(
+    job_id: str, tracks: list[str], known: dict[int, str] | None = None
+) -> None:
     global MEDIA_QUEUE_TASK
     _cancel_media_queue()
     if tracks:
-        MEDIA_QUEUE_TASK = asyncio.create_task(_queue_playlist_tracks(job_id, tracks))
+        MEDIA_QUEUE_TASK = asyncio.create_task(
+            _queue_playlist_tracks(job_id, tracks, known)
+        )
 
 
 async def tool_play_playlist(args: dict) -> str:
@@ -1989,8 +2020,7 @@ async def tool_play_playlist(args: dict) -> str:
         raise ValueError("playlist name is required")
     playlist = db.get_playlist(name)
     if playlist is None:
-        names = ", ".join(item["name"] for item in db.list_playlists()) or "none"
-        return f"No playlist named '{name}'. Available playlists: {names}."
+        return _playlist_not_found(name)
     tracks, placeholders, banned, duplicates = _playlist_playback_tracks(playlist)
     if not tracks:
         if banned:
@@ -2004,31 +2034,46 @@ async def tool_play_playlist(args: dict) -> str:
         random.shuffle(tracks)
     audio_note = await _ensure_audio_audible()
 
-    # Resolve candidates until one works, then start it immediately. The old
-    # implementation resolved every track (often dozens) before starting
-    # playback, which left the previous song playing and could hit the chat
-    # turn timeout.
-    first_url: str | None = None
-    first_index = 0
-    for index, track in enumerate(tracks[:5]):
-        try:
-            item = await _resolve_playlist_track(track)
-        except Exception:
-            item = None
-        if item:
-            first_url = item
-            first_index = index
-            break
-    if not first_url:
+    audio_only = _as_bool(args.get("audio_only"), True)
+
+    # Resolve the first few tracks concurrently, then start the first one that
+    # actually plays. Sequential resolution made a broken first result stall
+    # the whole playlist, and a loaded-but-dead stream was reported as playing.
+    results = await asyncio.gather(
+        *(_resolve_playlist_track(track) for track in tracks[:5]),
+        return_exceptions=True,
+    )
+    candidates = [
+        (index, item)
+        for index, item in enumerate(results)
+        if isinstance(item, str) and item
+    ]
+    if not candidates:
         return (
             f"I couldn't resolve the first tracks in '{playlist['name']}'. "
             "Check that yt-dlp is installed and the track names are specific."
         )
-    audio_only = _as_bool(args.get("audio_only"), True)
+
+    first_url: str | None = None
+    first_index = 0
     _cancel_media_queue()
-    if not await _ensure_mpv(first_url, audio_only) or not await _mpv_playback_confirmed():
+    for index, candidate in candidates:
+        if await _ensure_mpv(candidate, audio_only) and await _mpv_playback_confirmed():
+            first_url = candidate
+            first_index = index
+            break
         await _stop_mpv_processes()
+        try:
+            MPV_SOCKET.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if not first_url:
         return "I resolved the playlist but couldn't start playback."
+    resolved = {
+        index: item
+        for index, item in enumerate(results)
+        if isinstance(item, str) and item
+    }
 
     MEDIA_PLAYLIST_NAME = playlist["name"]
     job_id = _media_job_id()
@@ -2043,7 +2088,12 @@ async def tool_play_playlist(args: dict) -> str:
     await _begin_media(job_id)
     _start_media_monitor(job_id)
     remaining = tracks[first_index + 1 :]
-    _start_playlist_queue(job_id, remaining)
+    known = {
+        index - first_index - 1: item
+        for index, item in resolved.items()
+        if index > first_index
+    }
+    _start_playlist_queue(job_id, remaining, known)
 
     message = f"Playing playlist '{playlist['name']}'."
     if remaining:

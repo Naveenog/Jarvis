@@ -125,7 +125,8 @@ _TOOL_FAILURE = re.compile(
     r"\b(?:error|couldn't|could not|can't|cannot|failed|not found|unable|"
     r"didn't|did not|no playlist|not a directory|not playing|"
     r"no controllable media player|unavailable|did not start|"
-    r"hasn't started|isn't playing)\b",
+    r"hasn't started|isn't playing|couldn't quite match|"
+    r"more than one playlist)\b",
     re.IGNORECASE,
 )
 
@@ -221,7 +222,7 @@ def system_prompt(
         "When the user asks you to run a shell command or script, call run_command with the exact command. The UI will request approval when required.",
         "When the user asks you to write or create a document, write the requested content directly; Jarvis streams document-writing turns into the live UI editor.",
         "For deep research, R&D analysis, literature reviews, due diligence, competitive/market analysis, or a report that needs sources, use the research workflow. It searches the web, reads sources, writes a cited report, and saves it. Do not answer a research request from memory alone.",
-        "Playlists are stored locally. Use create_playlist, add_to_playlist, list_playlists, play_playlist, and delete_playlist. A track can be a song search, a YouTube URL, or a local media path. If the user names a playlist, call play_playlist.",
+        "Playlists are stored locally. Use create_playlist, add_to_playlist, list_playlists, play_playlist, and delete_playlist. A track can be a song search, a YouTube URL, or a local media path. If the user names a playlist, call play_playlist with the name they said; spacing, case, and words like 'playlist' are matched loosely. If several playlists match, ask which one.",
         "For structured local data, use read_data for CSV, TSV, JSON, JSONL, TOML, YAML, PDF, DOCX, spreadsheets, or SQLite schema. read_data begins with a deterministic profile of totals and grouped sums; copy those exact numbers instead of recalculating them. Use query_sqlite for read-only SQLite SELECT queries. Base answers on the returned values, never on guesses.",
         "Use delegate_task only for a genuinely multi-step specialist job (research, document, media, app, or data) or when the user explicitly names an agent. Do not delegate a single action, a one-word request, or a UI navigation request such as 'exit the report'. Never create or write a file just to represent a word like exit, close, or reopen.",
         "For GUI work in apps, use open_app, focus_window, app_task, mouse_click, type_text, and press_keys. Prefer dedicated tools for documents, media, files, and data; use app_task when the task must be performed through the app's interface. app_task asks for one approval for the whole sequence.",
@@ -325,6 +326,15 @@ class Agent:
                 name="play_youtube",
                 arguments=arguments,
             )
+        elif intent.action == "playlist":
+            arguments = {"name": intent.query}
+            if intent.shuffle:
+                arguments["shuffle"] = True
+            call = ToolCall(
+                id=f"call_{time.time_ns()}",
+                name="play_playlist",
+                arguments=arguments,
+            )
         else:
             return
 
@@ -337,6 +347,7 @@ class Agent:
             }
         )
         job_kind = await self._tool_job(call)
+        job_before = self._job_identity()
         result, ok = await execute(call, self.approvals)
         if ok and _TOOL_FAILURE.search(result):
             ok = False
@@ -352,7 +363,10 @@ class Agent:
         if job_kind == "media":
             if ok:
                 await self._broadcast_job()
-            else:
+            elif self._job_identity() != job_before:
+                # The failed tool did not replace the active media job, so keep
+                # the now-playing card instead of marking current playback as
+                # failed. This happens when a playlist name is not found.
                 await self._finish_job(
                     "error",
                     title=f"{call.name} failed",
@@ -372,6 +386,9 @@ class Agent:
         await self._direct_reply(
             "Closed the document and file panels. You're back on the main page."
         )
+
+    def _job_identity(self) -> str:
+        return str((overlay.job_snapshot() or {}).get("id") or "")
 
     async def _broadcast_job(self) -> None:
         job = overlay.job_snapshot()
@@ -931,6 +948,7 @@ class Agent:
                     }
                 )
                 job_kind = await self._tool_job(call)
+                job_before = self._job_identity()
                 result, ok = await execute(
                     call, self.approvals, allowed=allowed_names
                 )
@@ -949,7 +967,7 @@ class Agent:
                     # play_youtube/media_control manage the media job themselves.
                     if ok and not _TOOL_FAILURE.search(result):
                         await self._broadcast_job()
-                    else:
+                    elif self._job_identity() != job_before:
                         await self._finish_job(
                             "error",
                             title=f"{call.name} failed",

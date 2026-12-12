@@ -20,6 +20,7 @@ class MediaIntent:
     audio_only: bool = True
     control: str = ""
     reason: str = ""
+    shuffle: bool = False
 
 
 _LEADING = (
@@ -136,6 +137,108 @@ _FILLER = {
     "for",
 }
 _STOP_QUERY = {"", "it", "that", "this", "again", "now"}
+_PLAYLIST_VERBS = re.compile(
+    rf"{_LEADING}(?:play|start|put\s+on|stream|shuffle)\b(.*)$", re.I | re.S
+)
+_PLAYLIST_LEADING = {
+    "the",
+    "my",
+    "our",
+    "a",
+    "an",
+    "this",
+    "that",
+    "called",
+    "named",
+    "titled",
+    "please",
+    "jarvis",
+    "for",
+    "to",
+    "me",
+    "us",
+    "with",
+    "on",
+    "in",
+    "at",
+    "by",
+    "and",
+}
+_PLAYLIST_TAIL = re.compile(
+    r"\b(?:on|with|in)\s+(?:shuffle|random|repeat|loop)\b.*$", re.I
+)
+_PLAYLIST_CONJUNCTION = re.compile(
+    r"\b(?:and|then)\s+(?:play|start|shuffle|repeat|loop)\b", re.I
+)
+
+
+def _strip_playlist_filler(value: str) -> str:
+    text = _clean(value)
+    text = re.sub(
+        r"^(?:all\s+(?:the\s+)?songs?\s+from\s+)?", "", text, flags=re.I
+    )
+    text = _PLAYLIST_TAIL.sub("", text)
+    text = _PLAYLIST_CONJUNCTION.split(text, maxsplit=1)[0]
+    tokens = _clean(text).split()
+    while tokens and tokens[0].lower().strip(",.;:!?\"'") in _PLAYLIST_LEADING:
+        tokens.pop(0)
+    while tokens and tokens[-1].lower().strip(",.;:!?\"'") in {"and", "please"}:
+        tokens.pop()
+    return " ".join(tokens)
+
+
+def _playlist_request(text: str) -> tuple[bool, str, bool]:
+    """Return ``(matched, name, shuffle)`` for an explicit playlist request."""
+    if not re.search(r"\bplaylists?\b", text, re.I):
+        return False, "", False
+    match = _PLAYLIST_VERBS.match(text)
+    if not match:
+        return False, "", False
+    body = _clean(match.group(1))
+    shuffle = bool(re.search(r"\bshuffle\b", text, re.I))
+    playlist_hit = re.search(r"\bplaylists?\b", body, re.I)
+    if playlist_hit is None:
+        return False, "", False
+    before_playlist = body[: playlist_hit.start()]
+    # "Play the song X and add it to my playlist" is a song request with a
+    # follow-on playlist edit, not a request to play the playlist itself.
+    if re.search(
+        r"\b(?:add|save|put|queue|include|create|make)\b", before_playlist, re.I
+    ):
+        return False, "", False
+    parts = re.split(r"\bplaylists?\b", body, maxsplit=1, flags=re.I)
+    before = _clean(parts[0]) if parts else ""
+    after = _clean(parts[1]) if len(parts) > 1 else ""
+    after = re.sub(
+        r"^(?:which|that)\s+(?:is|was|has\s+been)\s+"
+        r"(?:saved|stored)\s+as\s+",
+        "",
+        after,
+        flags=re.I,
+    )
+    after = re.sub(r"^(?:saved|stored)\s+as\s+", "", after, flags=re.I)
+    after = re.sub(
+        r"^(?:which|that)\s+(?:has|have|had)\s+been\s+"
+        r"(?:called|named|titled)\s+",
+        "",
+        after,
+        flags=re.I,
+    )
+    after = re.sub(r"^(?:which|that)\s+(?:is|was)\s+", "", after, flags=re.I)
+    after = re.sub(r"^(?:called|named|titled)\s+", "", after, flags=re.I)
+    if re.match(r"^(?:which|that)\b", after, re.I) or re.match(
+        r"^(?:saved|stored)\s+(?:in|on|at|inside)\b", after, re.I
+    ) or re.match(
+        r"^(?:in|on|at|inside|from)\s+(?:the\s+)?"
+        r"(?:backend|system|database|computer|app|server)\b",
+        after,
+        re.I,
+    ):
+        after = ""
+    after_name = _strip_playlist_filler(after)
+    if after_name:
+        return True, after_name, shuffle
+    return True, _strip_playlist_filler(before), shuffle
 
 
 def _clean(value: str) -> str:
@@ -279,6 +382,21 @@ def classify_media_request(
                 control=action,
                 reason="control",
             )
+
+    playlist_matched, playlist_name, shuffle = _playlist_request(clean)
+    if playlist_matched:
+        if not playlist_name:
+            return MediaIntent(
+                action="clarify",
+                query="Which playlist should I play?",
+                reason="playlist",
+            )
+        return MediaIntent(
+            action="playlist",
+            query=playlist_name,
+            shuffle=shuffle,
+            reason="playlist",
+        )
 
     play = _PLAY.match(clean)
     if play:
