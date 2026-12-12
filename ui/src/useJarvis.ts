@@ -32,6 +32,7 @@ type State = {
   continuous: boolean;
   document: DocumentSession | null;
   toast: Toast | null;
+  panelsClosedAt: number;
 };
 
 type Action =
@@ -65,6 +66,7 @@ type Action =
   | { type: "document_done"; id: string; patch: Partial<DocumentSession> }
   | { type: "document_error"; id: string; message: string }
   | { type: "document_clear" }
+  | { type: "close_panels" }
   | { type: "toast"; toast: Toast | null };
 
 const initial: State = {
@@ -85,6 +87,7 @@ const initial: State = {
   continuous: false,
   document: null,
   toast: null,
+  panelsClosedAt: 0,
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -283,6 +286,8 @@ function reducer(state: State, action: Action): State {
         : state;
     case "document_clear":
       return { ...state, document: null };
+    case "close_panels":
+      return { ...state, document: null, panelsClosedAt: Date.now() };
     case "toast":
       return { ...state, toast: action.toast };
     default:
@@ -514,6 +519,9 @@ export function useJarvis() {
           break;
         case "cleared":
           dispatch({ type: "cleared" });
+          break;
+        case "close_panels":
+          dispatch({ type: "close_panels" });
           break;
         case "info":
           notify("info", String(event.message));

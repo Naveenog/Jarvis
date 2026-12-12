@@ -21,8 +21,10 @@ from .documents import (
     save_document,
 )
 from .hub import Hub
+from .media_intent import MediaIntent, classify_media_request
 from .overlay import overlay
 from .providers import get_provider
+from .providers.base import ToolCall
 from .research import (
     extract_data_path,
     extract_format,
@@ -33,7 +35,14 @@ from .research import (
     is_research_request,
 )
 from .toolcalls import clean_history, extract_text_tool_call
-from .tools import REGISTRY, execute, tools_schema
+from .tools import (
+    REGISTRY,
+    execute,
+    last_media_query,
+    media_is_active,
+    media_status,
+    tools_schema,
+)
 from .voice.tts import TTS
 
 
@@ -79,18 +88,76 @@ _FOLLOWUP_WORDS = re.compile(
     r"retry|try again|never mind)\b",
     re.IGNORECASE,
 )
+_MEDIA_CONTEXT_WORDS = re.compile(
+    r"\b(?:song|songs|music|track|tracks|playlist|album|soundtrack|melody|"
+    r"tune|youtube|video|movie|film|podcast|audio|playing|paused|media)\b",
+    re.IGNORECASE,
+)
+_MEDIA_TROUBLE_WORDS = re.compile(
+    r"\b(?:not playing|no sound|can'?t hear|cannot hear|not audible|"
+    r"silent|muted|media status|what(?:'s| is) playing|"
+    r"what\s+(?:song|track|music)\b[^?]*\bplaying\b|"
+    r"which song|is (?:it|that|this) playing|nothing is playing)\b",
+    re.IGNORECASE,
+)
+_QUESTION_START = re.compile(
+    r"^\s*(?:what|which|who|whose|why|how|when|where|is|are|do|does|did|"
+    r"can|could|would|should|tell me)\b",
+    re.IGNORECASE,
+)
+_UI_CLOSE = re.compile(
+    r"(?i)\b(?:exit|close|dismiss|hide)\b[^.!?\n]{0,80}"
+    r"\b(?:document|report|research|tab|panel|section|editor|live\s+document)\b"
+)
 _ACTION_CLAIM = re.compile(
     r"\b(?:I(?:'ve| have)? (?:added|created|played|opened|written|saved|"
-    r"deleted|set|sent|started|stopped|paused|moved|copied|installed|"
-    r"updated|downloaded|ran|executed|focused|changed)|I called the \w+ "
-    r"tool|I'm playing|The (?:music|song|video|playlist) is (?:now )?playing)\b",
+    r"deleted|set|sent|started|stopped|paused|resumed|skipped|moved|copied|"
+    r"installed|updated|downloaded|ran|executed|focused|changed)|"
+    r"I(?:'m| am) (?:now )?playing|I(?:'m| am) trying to play|"
+    r"I called the \w+ tool|"
+    r"The (?:music|song|video|playlist|track)\b[^.!?\n]{0,80}"
+    r"\bis (?:now )?playing|"
+    r"(?:The|It's|It is) (?:now )?playing|"
+    r"(?:Done|All set)\.?\s*$)",
     re.IGNORECASE,
 )
 _TOOL_FAILURE = re.compile(
-    r"\b(?:error|could not|failed|not found|unable|didn't|did not|"
-    r"no playlist|not a directory)\b",
+    r"\b(?:error|couldn't|could not|can't|cannot|failed|not found|unable|"
+    r"didn't|did not|no playlist|not a directory|not playing|"
+    r"no controllable media player|unavailable|did not start|"
+    r"hasn't started|isn't playing)\b",
     re.IGNORECASE,
 )
+
+
+def _normalize_media_call(call: ToolCall, user_text: str) -> ToolCall:
+    """Correct common play_youtube argument mistakes from small models.
+
+    A song request should never open a video window just because the model set
+    audio_only=false, and a request for all songs from a movie should queue
+    several tracks instead of one.
+    """
+    if call.name != "play_youtube" or not isinstance(call.arguments, dict):
+        return call
+    args = dict(call.arguments)
+    if (
+        _MEDIA_CONTEXT_WORDS.search(user_text)
+        and not re.search(r"\b(?:video|movie|film|trailer|teaser|clip)\b", user_text, re.I)
+        and args.get("audio_only") is not True
+    ):
+        args["audio_only"] = True
+    if re.search(
+        r"\b(?:all\s+(?:the\s+)?songs|songs\s+from|album|soundtrack|one\s+by\s+one)\b",
+        user_text,
+        re.I,
+    ):
+        try:
+            count = int(args.get("count") or 1)
+        except (TypeError, ValueError):
+            count = 1
+        if count < 5:
+            args["count"] = 5
+    return ToolCall(id=call.id, name=call.name, arguments=args)
 
 
 def needs_tools(user_text: str, history: list[dict]) -> bool:
@@ -98,13 +165,32 @@ def needs_tools(user_text: str, history: list[dict]) -> bool:
         _ACTION_WORDS.search(user_text)
         or _LIVE_DATA_WORDS.search(user_text)
         or _FOLLOWUP_WORDS.match(user_text)
+        or _MEDIA_TROUBLE_WORDS.search(user_text)
     ):
         return True
+    # "Flaming song from the movies." has no verb, but in a media conversation
+    # it is a playback follow-up. A question such as "What is your favourite
+    # song?" stays conversational.
+    if _MEDIA_CONTEXT_WORDS.search(user_text):
+        previous = ""
+        if history and history[-1].get("role") == "assistant":
+            previous = str(history[-1].get("content") or "")
+        if (
+            not _QUESTION_START.match(user_text)
+            or (previous and _MEDIA_CONTEXT_WORDS.search(previous))
+        ):
+            return True
     # A short answer to Jarvis's own question may be the missing argument for
     # the action it was about to take.
     if history and history[-1].get("role") == "assistant":
         previous = str(history[-1].get("content") or "").strip()
         if previous.endswith("?") and len(user_text.split()) <= 12:
+            return True
+        if (
+            _MEDIA_CONTEXT_WORDS.search(previous)
+            and len(user_text.split()) <= 14
+            and not _QUESTION_START.match(user_text)
+        ):
             return True
     return False
 
@@ -129,14 +215,15 @@ def system_prompt(
         "If a tool needs a parameter you do not have, ask one short clarifying question instead of guessing.",
         "After a tool runs, briefly tell the user the outcome, not the raw JSON.",
         "Act autonomously for clear commands. If the user says play, pause, resume, skip, stop, open, run, or write, call the matching tool immediately instead of only explaining how.",
-        "To play a song or video on YouTube, call play_youtube with a specific search query (song + artist). Set audio_only=true for songs/music and false for videos. Never just open a YouTube search page when play_youtube can play it.",
+        "To play a song or video on YouTube, call play_youtube with a specific search query (song + artist). Set audio_only=true for songs/music and false for videos. For all songs from a movie or album, pass count=5 so the tracks are queued. Never just open a YouTube search page when play_youtube can play it.",
         "To pause, resume, toggle, skip, go back, or stop the current YouTube/media playback, call media_control immediately. Use play, pause, play-pause, next, previous, or stop.",
+        "To check what is actually playing, paused, or silent, call media_status. Never claim playback worked just because you called play_youtube; report a failure honestly and offer to try another version.",
         "When the user asks you to run a shell command or script, call run_command with the exact command. The UI will request approval when required.",
         "When the user asks you to write or create a document, write the requested content directly; Jarvis streams document-writing turns into the live UI editor.",
         "For deep research, R&D analysis, literature reviews, due diligence, competitive/market analysis, or a report that needs sources, use the research workflow. It searches the web, reads sources, writes a cited report, and saves it. Do not answer a research request from memory alone.",
         "Playlists are stored locally. Use create_playlist, add_to_playlist, list_playlists, play_playlist, and delete_playlist. A track can be a song search, a YouTube URL, or a local media path. If the user names a playlist, call play_playlist.",
         "For structured local data, use read_data for CSV, TSV, JSON, JSONL, TOML, YAML, PDF, DOCX, spreadsheets, or SQLite schema. read_data begins with a deterministic profile of totals and grouped sums; copy those exact numbers instead of recalculating them. Use query_sqlite for read-only SQLite SELECT queries. Base answers on the returned values, never on guesses.",
-        "Use delegate_task to hand a multi-step job to a specialist agent: research, document, media, app, or data. Give the agent a self-contained task, then briefly summarise its result for the user.",
+        "Use delegate_task only for a genuinely multi-step specialist job (research, document, media, app, or data) or when the user explicitly names an agent. Do not delegate a single action, a one-word request, or a UI navigation request such as 'exit the report'. Never create or write a file just to represent a word like exit, close, or reopen.",
         "For GUI work in apps, use open_app, focus_window, app_task, mouse_click, type_text, and press_keys. Prefer dedicated tools for documents, media, files, and data; use app_task when the task must be performed through the app's interface. app_task asks for one approval for the whole sequence.",
         f"Current date and time: {now.strftime('%A, %d %B %Y, %I:%M %p')}.",
         access.prompt_summary(),
@@ -206,6 +293,86 @@ class Agent:
         if not self.tts.is_busy:
             await self.hub.set_state("idle")
 
+    async def _respond_media_intent(self, intent: MediaIntent) -> None:
+        """Execute an unambiguous media request without involving the LLM."""
+        if intent.action == "clarify":
+            await self._direct_reply(intent.query or "What should I play?")
+            return
+        if intent.action == "status":
+            text = media_status()
+            if text == "Nothing is playing right now." and last_media_query():
+                text += (
+                    f" The last track I tried was '{last_media_query()}'. "
+                    "Say 'play it again' to retry."
+                )
+            await self._direct_reply(text)
+            return
+        if intent.action == "control":
+            call = ToolCall(
+                id=f"call_{time.time_ns()}",
+                name="media_control",
+                arguments={"action": intent.control or "play-pause"},
+            )
+        elif intent.action == "play":
+            arguments: dict = {
+                "query": intent.query,
+                "audio_only": intent.audio_only,
+            }
+            if intent.count > 1:
+                arguments["count"] = intent.count
+            call = ToolCall(
+                id=f"call_{time.time_ns()}",
+                name="play_youtube",
+                arguments=arguments,
+            )
+        else:
+            return
+
+        await self.hub.broadcast(
+            {
+                "type": "tool_call",
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.arguments,
+            }
+        )
+        job_kind = await self._tool_job(call)
+        result, ok = await execute(call, self.approvals)
+        if ok and _TOOL_FAILURE.search(result):
+            ok = False
+        await self.hub.broadcast(
+            {
+                "type": "tool_result",
+                "id": call.id,
+                "name": call.name,
+                "ok": ok,
+                "result": result[:2000],
+            }
+        )
+        if job_kind == "media":
+            if ok:
+                await self._broadcast_job()
+            else:
+                await self._finish_job(
+                    "error",
+                    title=f"{call.name} failed",
+                    detail=result[:160],
+                )
+        else:
+            await self._finish_job(
+                "done" if ok else "error",
+                title=f"{call.name} finished" if ok else f"{call.name} failed",
+                detail=result[:160],
+            )
+        await self._direct_reply(result)
+
+    async def _respond_ui_close(self) -> None:
+        """Close the live document/file panels instead of inventing a file."""
+        await self.hub.broadcast({"type": "close_panels"})
+        await self._direct_reply(
+            "Closed the document and file panels. You're back on the main page."
+        )
+
     async def _broadcast_job(self) -> None:
         job = overlay.job_snapshot()
         if job:
@@ -266,6 +433,9 @@ class Agent:
         args = getattr(call, "arguments", {}) or {}
         if name in {"play_youtube", "media_control", "play_playlist"}:
             return "media"
+        if name == "media_status":
+            await self._start_job("media", "Checking media", "")
+            return "tool"
         if name in {
             "research_report",
             "web_search",
@@ -604,6 +774,22 @@ class Agent:
                 return
 
         await self.hub.set_state("thinking")
+        # Small local models often answer media/UI follow-ups with text instead
+        # of calling a tool. Route the unambiguous cases deterministically so a
+        # request like "play the song" always reaches mpv, and "exit the report"
+        # closes the panel instead of creating a file named exit.
+        if _UI_CLOSE.search(user_text):
+            await self._respond_ui_close()
+            return
+        media_intent = classify_media_request(
+            user_text,
+            history,
+            last_query=last_media_query(),
+            media_active=media_is_active(),
+        )
+        if media_intent is not None:
+            await self._respond_media_intent(media_intent)
+            return
         delegation_turn = is_delegation_request(user_text)
         research_turn = is_research_request(user_text) and not delegation_turn
         data_turn = is_local_data_request(user_text) and not delegation_turn
@@ -734,6 +920,8 @@ class Agent:
                 }
             )
             for call in calls:
+                if call.name == "play_youtube":
+                    call = _normalize_media_call(call, user_text)
                 await self.hub.broadcast(
                     {
                         "type": "tool_call",
@@ -759,7 +947,14 @@ class Agent:
                 )
                 if job_kind == "media":
                     # play_youtube/media_control manage the media job themselves.
-                    await self._broadcast_job()
+                    if ok and not _TOOL_FAILURE.search(result):
+                        await self._broadcast_job()
+                    else:
+                        await self._finish_job(
+                            "error",
+                            title=f"{call.name} failed",
+                            detail=result[:160],
+                        )
                 else:
                     await self._finish_job(
                         "done" if ok else "error",

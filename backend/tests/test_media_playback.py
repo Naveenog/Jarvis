@@ -52,6 +52,8 @@ class MediaPlaybackTests(unittest.IsolatedAsyncioTestCase):
         tools.overlay = self.overlay  # type: ignore[assignment]
         tools.MEDIA_ACTIVE = False
         tools.MEDIA_PLAYLIST_NAME = ""
+        tools.MEDIA_LAST_QUERY = ""
+        tools.MEDIA_LAST_TITLE = ""
         tools.MEDIA_QUEUE_TASK = None
         tools.MEDIA_MONITOR = None
         tools.set_media_hooks(on_start=None, on_idle=None)
@@ -66,6 +68,8 @@ class MediaPlaybackTests(unittest.IsolatedAsyncioTestCase):
         )
         tools.MEDIA_ACTIVE = False
         tools.MEDIA_PLAYLIST_NAME = ""
+        tools.MEDIA_LAST_QUERY = ""
+        tools.MEDIA_LAST_TITLE = ""
         self.temp.cleanup()
 
     async def test_playlist_filters_banned_placeholders_and_duplicates(self) -> None:
@@ -85,6 +89,8 @@ class MediaPlaybackTests(unittest.IsolatedAsyncioTestCase):
             patch.object(tools, "_resolve_playlist_track", resolver),
             patch.object(tools, "_ensure_mpv", ensure),
             patch.object(tools, "_mpv_command", command),
+            patch.object(tools, "_mpv_playback_confirmed", new=AsyncMock(return_value=True)),
+            patch.object(tools, "_ensure_audio_audible", new=AsyncMock(return_value="")),
             patch.object(tools, "_start_media_monitor"),
         ):
             result = await tools.tool_play_playlist({"name": "Mix"})
@@ -114,6 +120,170 @@ class MediaPlaybackTests(unittest.IsolatedAsyncioTestCase):
             result = await tools.tool_play_youtube({"query": "Kun Faya Kun"})
         self.assertIn("Never Play", result)
         ensure.assert_not_awaited()
+
+    async def test_play_youtube_verifies_playback_and_records_query(self) -> None:
+        monitor = MagicMock()
+        begin = AsyncMock()
+        with (
+            patch.object(
+                tools, "_resolve_youtube_ids", new=AsyncMock(return_value=["abc123"])
+            ),
+            patch.object(tools, "_ensure_mpv", new=AsyncMock(return_value=True)),
+            patch.object(
+                tools,
+                "_mpv_playback_confirmed",
+                new=AsyncMock(return_value=True),
+            ),
+            patch.object(tools, "_mpv_get", return_value="Flame - Katseye"),
+            patch.object(tools, "_ensure_audio_audible", new=AsyncMock(return_value="")),
+            patch.object(tools, "_begin_media", begin),
+            patch.object(tools, "_start_media_monitor", monitor),
+            patch.object(tools, "_start_url_queue") as queue,
+        ):
+            result = await tools.tool_play_youtube(
+                {"query": "Flame Katseye", "audio_only": True}
+            )
+
+        self.assertIn("Playing", result)
+        self.assertIn("audio", result)
+        self.assertEqual(tools.last_media_query(), "Flame Katseye")
+        self.assertEqual(tools.MEDIA_LAST_TITLE, "Flame - Katseye")
+        self.assertTrue(tools.MEDIA_LAST_AUDIO_ONLY)
+        queue.assert_not_called()
+        begin.assert_awaited_once()
+        monitor.assert_called_once()
+
+    async def test_collection_request_queues_several_tracks(self) -> None:
+        urls = [f"id{i}" for i in range(5)]
+        with (
+            patch.object(
+                tools, "_resolve_youtube_ids", new=AsyncMock(return_value=urls)
+            ),
+            patch.object(tools, "_ensure_mpv", new=AsyncMock(return_value=True)),
+            patch.object(
+                tools,
+                "_mpv_playback_confirmed",
+                new=AsyncMock(return_value=True),
+            ),
+            patch.object(tools, "_mpv_get", return_value="Movie Song"),
+            patch.object(tools, "_ensure_audio_audible", new=AsyncMock(return_value="")),
+            patch.object(tools, "_begin_media", new=AsyncMock()),
+            patch.object(tools, "_start_media_monitor"),
+            patch.object(tools, "_start_url_queue") as queue,
+        ):
+            result = await tools.tool_play_youtube(
+                {"query": "Sing movie songs", "audio_only": True}
+            )
+
+        self.assertIn("Queued 4 more", result)
+        queue.assert_called_once()
+        queued_urls = queue.call_args.args[1]
+        self.assertEqual(len(queued_urls), 4)
+
+    async def test_play_youtube_reports_unverified_playback(self) -> None:
+        browser = MagicMock(return_value="Brave")
+        stop = AsyncMock()
+        with (
+            patch.object(
+                tools, "_resolve_youtube_ids", new=AsyncMock(return_value=["abc123"])
+            ),
+            patch.object(tools, "_ensure_mpv", new=AsyncMock(return_value=True)),
+            patch.object(
+                tools,
+                "_mpv_playback_confirmed",
+                new=AsyncMock(return_value=False),
+            ),
+            patch.object(tools, "_ensure_audio_audible", new=AsyncMock(return_value="")),
+            patch.object(tools, "_stop_mpv_processes", stop),
+            patch.object(tools, "_open_in_browser", browser),
+            patch.object(tools, "MPV_SOCKET", Path(self.temp.name) / "mpv.sock"),
+        ):
+            result = await tools.tool_play_youtube(
+                {"query": "Broken Stream", "audio_only": True}
+            )
+
+        self.assertIn("couldn't start playback", result)
+        self.assertEqual(tools.last_media_query(), "")
+        stop.assert_awaited_once()
+        browser.assert_called_once()
+
+    async def test_music_search_defaults_to_audio(self) -> None:
+        self.assertTrue(tools._youtube_audio_only("Flame Katseye", None))
+        self.assertFalse(tools._youtube_audio_only("Sing movie trailer", None))
+
+    async def test_media_status_reports_real_state(self) -> None:
+        with patch.object(tools, "_mpv_processes", return_value=[]):
+            self.assertIn("Nothing is playing", tools.media_status())
+
+        snapshot = {
+            "idle-active": False,
+            "media-title": "Flame",
+            "filename": "",
+            "pause": False,
+            "eof-reached": False,
+            "time-pos": 42.0,
+            "duration": 180.0,
+        }
+        with (
+            patch.object(tools, "_mpv_processes", return_value=[(1, True)]),
+            patch.object(tools, "_mpv_get_many", return_value=snapshot),
+            patch.object(tools, "_master_volume", return_value=50),
+        ):
+            status = tools.media_status()
+        self.assertIn("'Flame' is playing", status)
+        self.assertIn("0:42", status)
+
+        paused = {**snapshot, "pause": True}
+        with (
+            patch.object(tools, "_mpv_processes", return_value=[(1, True)]),
+            patch.object(tools, "_mpv_get_many", return_value=paused),
+            patch.object(tools, "_master_volume", return_value=0),
+        ):
+            status = tools.media_status()
+        self.assertIn("is paused", status)
+
+    async def test_media_status_warns_when_muted(self) -> None:
+        snapshot = {
+            "idle-active": False,
+            "media-title": "Flame",
+            "filename": "",
+            "pause": False,
+            "eof-reached": False,
+            "time-pos": None,
+            "duration": None,
+        }
+        with (
+            patch.object(tools, "_mpv_processes", return_value=[(1, True)]),
+            patch.object(tools, "_mpv_get_many", return_value=snapshot),
+            patch.object(tools, "_master_volume", return_value=0),
+        ):
+            status = tools.media_status()
+        self.assertIn("has not started playing", status)
+        self.assertIn("muted or set to zero", status)
+
+    async def test_muted_sink_is_unmuted_before_playback(self) -> None:
+        calls: list[list[str]] = []
+
+        async def run(args: list[str], timeout: float = 20, cwd=None):
+            calls.append(args)
+            if args[:2] == ["wpctl", "get-volume"]:
+                return 0, "Volume: 0.68 [MUTED]", ""
+            return 0, "", ""
+
+        with (
+            patch.object(tools.shutil, "which", return_value="/usr/bin/wpctl"),
+            patch.object(tools, "_run", side_effect=run),
+        ):
+            note = await tools._ensure_audio_audible()
+
+        self.assertIn("unmuted", note)
+        self.assertTrue(
+            any(
+                call[:2] == ["wpctl", "set-mute"]
+                and call[-1] == "0"
+                for call in calls
+            )
+        )
 
     async def test_ensure_mpv_clears_old_queue_before_loading(self) -> None:
         calls: list[list] = []

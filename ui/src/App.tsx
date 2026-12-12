@@ -33,6 +33,12 @@ export default function App() {
   }, [j.document?.id]);
 
   useEffect(() => {
+    if (!j.panelsClosedAt) return;
+    setFilesOpen(false);
+    setFilesPath(null);
+  }, [j.panelsClosedAt]);
+
+  useEffect(() => {
     const job = j.job;
     if (!job) return;
     if (job.status === "running" || job.status === "playing" || job.status === "paused") return;

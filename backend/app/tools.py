@@ -75,6 +75,9 @@ MEDIA_MONITOR: asyncio.Task | None = None
 MEDIA_QUEUE_TASK: asyncio.Task | None = None
 MEDIA_ACTIVE = False
 MEDIA_PLAYLIST_NAME = ""
+MEDIA_LAST_QUERY = ""
+MEDIA_LAST_TITLE = ""
+MEDIA_LAST_AUDIO_ONLY = True
 MEDIA_START_HOOK: Callable[[], Awaitable[None]] | None = None
 MEDIA_IDLE_HOOK: Callable[[], Awaitable[None]] | None = None
 BROWSER_CLASSES = {
@@ -98,6 +101,11 @@ YOUTUBE_VIDEO_WORDS = re.compile(
 )
 YOUTUBE_AUDIO_ONLY_WORDS = re.compile(
     r"\b(audio[ -]?only|only audio|just audio|music only)\b",
+    re.IGNORECASE,
+)
+YOUTUBE_COLLECTION_WORDS = re.compile(
+    r"\b(?:all\s+(?:the\s+)?songs|songs\s+from|soundtracks?|album|"
+    r"one\s+by\s+one|movie\s+songs)\b",
     re.IGNORECASE,
 )
 
@@ -130,9 +138,15 @@ def _as_bool(value, default: bool = False) -> bool:
 
 
 def _youtube_audio_only(query: str, raw: object) -> bool:
-    """Decide whether a YouTube request should use an audio-only mpv window."""
+    """Decide whether a YouTube request should use an audio-only mpv window.
+
+    Jarvis is primarily a music/voice assistant, so a plain search with no
+    explicit video words defaults to audio. The old behaviour defaulted to a
+    visible video window, which is why a song request could suddenly show a
+    large mpv window on top of the desktop.
+    """
     if raw is None:
-        audio_only = bool(YOUTUBE_MUSIC_WORDS.search(query))
+        audio_only = not bool(YOUTUBE_VIDEO_WORDS.search(query))
     else:
         audio_only = _as_bool(raw)
     # Models sometimes mark a movie or a music video as audio-only. Explicit
@@ -314,9 +328,69 @@ def _media_job_id() -> str:
     return f"media-{int(time.time() * 1000)}"
 
 
+def last_media_query() -> str:
+    """The last successful media search, used for "play that again" follow-ups."""
+    return MEDIA_LAST_QUERY
+
+
 def media_is_active() -> bool:
     """True while Jarvis owns a playing or paused mpv session."""
     return MEDIA_ACTIVE
+
+
+def media_status() -> str:
+    """Describe the real mpv state instead of guessing from chat history."""
+    global MEDIA_ACTIVE, MEDIA_PLAYLIST_NAME, MEDIA_LAST_TITLE
+    if not _mpv_processes():
+        if MEDIA_ACTIVE:
+            MEDIA_ACTIVE = False
+            MEDIA_PLAYLIST_NAME = ""
+        return "Nothing is playing right now."
+    snapshot = _mpv_get_many(
+        (
+            "idle-active",
+            "media-title",
+            "filename",
+            "pause",
+            "eof-reached",
+            "time-pos",
+            "duration",
+        )
+    )
+    if not snapshot:
+        return "The media player is running, but I couldn't read its status."
+    title = str(
+        snapshot.get("media-title")
+        or snapshot.get("filename")
+        or MEDIA_LAST_TITLE
+        or "the current track"
+    )
+    if snapshot.get("eof-reached") is True:
+        return f"'{title}' has finished playing."
+    if snapshot.get("pause") is True:
+        note = ""
+        if MEDIA_PLAYLIST_NAME:
+            note = f" from playlist '{MEDIA_PLAYLIST_NAME}'"
+        return f"'{title}'{note} is paused."
+    position = snapshot.get("time-pos")
+    duration = snapshot.get("duration")
+    if isinstance(position, (int, float)) and isinstance(duration, (int, float)) and duration > 0:
+        minutes = int(position // 60)
+        seconds = int(position % 60)
+        total_minutes = int(duration // 60)
+        total_seconds = int(duration % 60)
+        progress = (
+            f" It is at {minutes}:{seconds:02d} of {total_minutes}:{total_seconds:02d}."
+        )
+    elif position is None:
+        progress = " It has loaded but has not started playing yet."
+    else:
+        progress = ""
+    volume = _master_volume()
+    volume_note = ""
+    if volume == 0:
+        volume_note = " The system volume is muted or set to zero."
+    return f"'{title}' is playing.{progress}{volume_note}"
 
 
 def set_media_hooks(
@@ -615,6 +689,69 @@ async def _mpv_ready() -> bool:
     return False
 
 
+async def _mpv_playback_confirmed(timeout: float = 10.0) -> bool:
+    """Wait for real playback, not just a loaded file or a live socket.
+
+    ``_mpv_ready`` returns as soon as mpv has accepted a URL. YouTube streams
+    can still die while extracting or buffering after that point, which made
+    Jarvis say "playing" when nothing was audible. Require a positive
+    ``time-pos`` and a live mpv process before reporting success.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not await asyncio.to_thread(_mpv_processes):
+            return False
+        snapshot = await asyncio.to_thread(
+            _mpv_get_many,
+            (
+                "idle-active",
+                "pause",
+                "eof-reached",
+                "time-pos",
+                "core-idle",
+                "media-title",
+            ),
+        )
+        if snapshot:
+            if snapshot.get("idle-active") is True:
+                return False
+            if snapshot.get("eof-reached") is True:
+                return False
+            if snapshot.get("pause") is True:
+                return False
+            position = snapshot.get("time-pos")
+            if isinstance(position, (int, float)) and position > 0:
+                return True
+        await asyncio.sleep(0.25)
+    return False
+
+
+async def _resolve_youtube_ids(query: str, limit: int = 1) -> list[str]:
+    """Resolve a search to one or more YouTube video ids."""
+    if not shutil.which("yt-dlp"):
+        return []
+    limit = max(1, min(int(limit), 10))
+    code, out, _ = await _run(
+        [
+            "yt-dlp",
+            "--no-warnings",
+            "--skip-download",
+            "--print",
+            "%(id)s",
+            f"ytsearch{limit}:{query}",
+        ],
+        timeout=35,
+    )
+    if code != 0:
+        return []
+    ids: list[str] = []
+    for line in out.splitlines():
+        candidate = line.strip()
+        if re.fullmatch(r"[\w-]{6,}", candidate) and candidate not in ids:
+            ids.append(candidate)
+    return ids
+
+
 async def _ensure_mpv(url: str, audio_only: bool) -> bool:
     """Reuse the running Jarvis mpv, or spawn one with a stable IPC socket.
 
@@ -780,6 +917,38 @@ def _master_volume() -> int | None:
     except Exception:
         pass
     return None
+
+
+async def _ensure_audio_audible() -> str:
+    """Make sure a new media request is actually audible.
+
+    A muted PipeWire sink is the most common reason playback "works" (mpv and
+    MPRIS show Playing) while the user hears nothing. Starting a track is an
+    explicit request for sound, so clear the mute and lift a zero volume to a
+    sane level. Return a short note for the tool result.
+    """
+    if not shutil.which("wpctl"):
+        return ""
+    code, out, _ = await _run(
+        ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=5
+    )
+    if code != 0:
+        return ""
+    muted = "[MUTED]" in out.upper()
+    match = re.search(r"Volume:\s*([\d.]+)", out)
+    volume = float(match.group(1)) if match else None
+    changed = False
+    if muted:
+        code, _, _ = await _run(
+            ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], timeout=5
+        )
+        changed = changed or code == 0
+    if volume is not None and volume <= 0.001:
+        code, _, _ = await _run(
+            ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.30"], timeout=5
+        )
+        changed = changed or code == 0
+    return " I also unmuted the system audio." if changed else ""
 
 
 # ---------------------------------------------------------------------------
@@ -1140,15 +1309,23 @@ async def tool_set_volume(args: dict) -> str:
 
 
 async def tool_play_youtube(args: dict) -> str:
-    global MEDIA_PLAYLIST_NAME
+    global MEDIA_PLAYLIST_NAME, MEDIA_LAST_QUERY, MEDIA_LAST_TITLE, MEDIA_LAST_AUDIO_ONLY
     query = str(args.get("query") or "").strip()
     if not query:
         raise ValueError("query is required")
     if _track_is_banned(query, _never_play_keys()):
         return f"'{query}' is in your Never Play list, so I didn't play it."
+    audio_note = await _ensure_audio_audible()
     audio_only = _youtube_audio_only(query, args.get("audio_only"))
+    try:
+        count = int(args.get("count") or 1)
+    except (TypeError, ValueError):
+        count = 1
+    count = max(1, min(count, 10))
+    if YOUTUBE_COLLECTION_WORDS.search(query):
+        count = max(count, 5)
 
-    url = ""
+    urls: list[str] = []
     if re.match(r"^https?://", query):
         url = query
         if shutil.which("yt-dlp") and re.search(r"(youtube\.com|youtu\.be)", query, re.I):
@@ -1170,23 +1347,15 @@ async def tool_play_youtube(args: dict) -> str:
                 detail = (err or out or "").strip().splitlines()
                 message = detail[-1] if detail else "the video is unavailable"
                 return f"I couldn't play that YouTube link: {message}"
-    elif shutil.which("yt-dlp"):
-        code, out, err = await _run(
-            [
-                "yt-dlp",
-                "--no-warnings",
-                "--skip-download",
-                "--print",
-                "%(id)s",
-                f"ytsearch1:{query}",
-            ],
-            timeout=35,
-        )
-        video_id = out.splitlines()[0].strip() if code == 0 and out else ""
-        if re.fullmatch(r"[\w-]{6,}", video_id):
-            url = f"https://www.youtube.com/watch?v={video_id}"
+        urls = [url]
+    else:
+        # Resolve a few candidates for a single request so a dead first result
+        # can be skipped, and the requested number for a collection.
+        search_limit = count if count > 1 else 3
+        ids = await _resolve_youtube_ids(query, limit=search_limit)
+        urls = [f"https://www.youtube.com/watch?v={video_id}" for video_id in ids]
 
-    if not url:
+    if not urls:
         search_url = "https://www.youtube.com/results?search_query=" + quote_plus(query)
         browser = _open_in_browser(search_url)
         return (
@@ -1195,36 +1364,77 @@ async def tool_play_youtube(args: dict) -> str:
         )
 
     _cancel_media_queue()
-    if await _ensure_mpv(url, audio_only):
-        MEDIA_PLAYLIST_NAME = ""
-        kind = "audio" if audio_only else "video"
-        job_id = _media_job_id()
-        title = str(await asyncio.to_thread(_mpv_get, "media-title") or query)
-        overlay.set_job(
-            job_id=job_id,
-            kind="media",
-            title="Now playing",
-            detail=title,
-            status="playing",
-            progress=0.0,
+    attempts = urls[:count] if count > 1 else urls[:3]
+    played_url = ""
+    for candidate in attempts:
+        if await _ensure_mpv(candidate, audio_only):
+            if await _mpv_playback_confirmed():
+                played_url = candidate
+                break
+        # A candidate that loaded but never produced audio must not leave a
+        # silent mpv process behind while the UI says "playing".
+        await _stop_mpv_processes()
+        try:
+            MPV_SOCKET.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    if not played_url:
+        target = urls[0]
+        browser = _open_in_browser(target)
+        return (
+            f"I couldn't start playback for '{query}'. I opened the best match "
+            f"in {browser} instead."
         )
-        await _begin_media(job_id)
-        _start_media_monitor(job_id)
-        return f"Playing '{query}' on YouTube ({kind}). Use media_control to pause, play, skip, or stop."
-    browser = _open_in_browser(url)
+
+    MEDIA_PLAYLIST_NAME = ""
+    kind = "audio" if audio_only else "video"
+    job_id = _media_job_id()
+    title = str(await asyncio.to_thread(_mpv_get, "media-title") or query)
+    MEDIA_LAST_QUERY = query
+    MEDIA_LAST_TITLE = title
+    MEDIA_LAST_AUDIO_ONLY = audio_only
     overlay.set_job(
-        job_id=_media_job_id(),
+        job_id=job_id,
         kind="media",
-        title="Opened in browser",
-        detail=query,
-        status="running",
+        title="Now playing",
+        detail=title,
+        status="playing",
+        progress=0.0,
     )
-    overlay.finish_job("done", title="Opened in browser", detail=query)
-    return f"Opened '{query}' on YouTube in {browser}."
+    await _begin_media(job_id)
+    _start_media_monitor(job_id)
+    queued = urls[1:count] if count > 1 else []
+    if queued:
+        _start_url_queue(job_id, queued)
+        return (
+            f"Playing '{query}' on YouTube ({kind}). Queued {len(queued)} more "
+            f"track(s). Use media_control to pause, skip, or stop.{audio_note}"
+        )
+    return (
+        f"Playing '{query}' on YouTube ({kind}). Use media_control to pause, "
+        f"play, skip, or stop.{audio_note}"
+    )
+
+
+async def tool_media_status(args: dict) -> str:
+    return media_status()
 
 
 async def tool_media_control(args: dict) -> str:
     action = (args.get("action") or "play-pause").lower()
+    if action in {"mute", "unmute"}:
+        code, _, err = await _run(
+            [
+                "wpctl",
+                "set-mute",
+                "@DEFAULT_AUDIO_SINK@",
+                "1" if action == "mute" else "0",
+            ]
+        )
+        return "Muted." if code == 0 and action == "mute" else (
+            "Unmuted." if code == 0 else f"Could not {action}: {err}"
+        )
     mapping = {
         "play": "play",
         "pause": "pause",
@@ -1741,6 +1951,30 @@ async def _queue_playlist_tracks(job_id: str, tracks: list[str]) -> None:
         return
 
 
+async def _queue_media_urls(job_id: str, urls: list[str]) -> None:
+    """Append already-resolved URLs to the current mpv playlist."""
+    try:
+        for url in urls:
+            if not _media_job_current(job_id):
+                return
+            await asyncio.to_thread(
+                _mpv_command, ["loadfile", url, "append-play"]
+            )
+            await asyncio.sleep(0.04)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # The first track is already playing; queuing is best effort.
+        return
+
+
+def _start_url_queue(job_id: str, urls: list[str]) -> None:
+    global MEDIA_QUEUE_TASK
+    _cancel_media_queue()
+    if urls:
+        MEDIA_QUEUE_TASK = asyncio.create_task(_queue_media_urls(job_id, urls))
+
+
 def _start_playlist_queue(job_id: str, tracks: list[str]) -> None:
     global MEDIA_QUEUE_TASK
     _cancel_media_queue()
@@ -1768,6 +2002,7 @@ async def tool_play_playlist(args: dict) -> str:
     tracks = tracks[:50]
     if _as_bool(args.get("shuffle"), False):
         random.shuffle(tracks)
+    audio_note = await _ensure_audio_audible()
 
     # Resolve candidates until one works, then start it immediately. The old
     # implementation resolved every track (often dozens) before starting
@@ -1791,8 +2026,9 @@ async def tool_play_playlist(args: dict) -> str:
         )
     audio_only = _as_bool(args.get("audio_only"), True)
     _cancel_media_queue()
-    if not await _ensure_mpv(first_url, audio_only):
-        return "I resolved the playlist but couldn't start mpv."
+    if not await _ensure_mpv(first_url, audio_only) or not await _mpv_playback_confirmed():
+        await _stop_mpv_processes()
+        return "I resolved the playlist but couldn't start playback."
 
     MEDIA_PLAYLIST_NAME = playlist["name"]
     job_id = _media_job_id()
@@ -1819,6 +2055,7 @@ async def tool_play_playlist(args: dict) -> str:
         message += f" I skipped {banned} track(s) on your Never Play list."
     if duplicates:
         message += f" I skipped {duplicates} duplicate track(s)."
+    message += audio_note
     return message
 
 
@@ -2569,6 +2806,12 @@ TOOLS: list[Tool] = [
                     "type": "boolean",
                     "description": "True for songs/music/audio, false for video",
                 },
+                "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "description": "Number of tracks to play; use 5 for 'all songs from a movie' or an album",
+                },
             },
             ["query"],
         ),
@@ -2919,6 +3162,12 @@ TOOLS: list[Tool] = [
             }
         ),
         tool_set_volume,
+    ),
+    Tool(
+        "media_status",
+        "Check what is actually playing or paused right now. Use this before claiming playback worked or when the user says the sound is not playing.",
+        _p({}),
+        tool_media_status,
     ),
     Tool(
         "media_control",

@@ -23,6 +23,28 @@ export function Composer({
   const [text, setText] = useState("");
   const listening = state === "listening";
   const busy = state === "thinking" || state === "speaking";
+  const presence = {
+    idle: {
+      dot: "bg-cyan-300/80",
+      ping: "bg-cyan-300/50",
+      label: "Jarvis · standby",
+    },
+    listening: {
+      dot: "bg-emerald-300",
+      ping: "bg-emerald-300/50",
+      label: "Jarvis · listening",
+    },
+    thinking: {
+      dot: "bg-violet-300",
+      ping: "bg-violet-300/50",
+      label: "Jarvis · thinking",
+    },
+    speaking: {
+      dot: "bg-cyan-200",
+      ping: "bg-cyan-200/50",
+      label: "Jarvis · speaking",
+    },
+  }[state];
 
   const submit = () => {
     const value = text.trim();
@@ -97,23 +119,50 @@ export function Composer({
         </div>
 
         <div className="mt-2 flex items-center justify-between px-1">
-          <div className="flex h-5 items-end gap-[3px]" aria-hidden>
-            {[0.5, 0.9, 0.65, 1, 0.75, 0.55, 0.85].map((factor, i) => (
-              <span
-                key={i}
-                className={clsx(
-                  "w-[3px] rounded-full transition-[height] duration-75",
-                  listening ? "bg-emerald-300/80" : state === "speaking" ? "bg-cyan-300/70" : "bg-slate-700",
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="relative flex h-2 w-2">
+                {state !== "idle" && (
+                  <span
+                    className={clsx(
+                      "absolute inline-flex h-full w-full animate-ping rounded-full opacity-60",
+                      presence.ping,
+                    )}
+                  />
                 )}
-                style={{
-                  height: listening
-                    ? `${4 + Math.min(1, level * factor) * 14}px`
-                    : state === "speaking"
-                      ? `${6 + (i % 3) * 3}px`
-                      : "4px",
-                }}
-              />
-            ))}
+                <span
+                  className={clsx(
+                    "relative inline-flex h-2 w-2 rounded-full",
+                    presence.dot,
+                  )}
+                />
+              </span>
+              <span className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
+                {presence.label}
+              </span>
+            </div>
+            <div className="flex h-5 items-end gap-[3px]" aria-hidden>
+              {[0.5, 0.9, 0.65, 1, 0.75, 0.55, 0.85].map((factor, i) => (
+                <span
+                  key={i}
+                  className={clsx(
+                    "w-[3px] rounded-full transition-[height] duration-75",
+                    listening
+                      ? "bg-emerald-300/80"
+                      : state === "speaking"
+                        ? "bg-cyan-300/70"
+                        : "bg-slate-700",
+                  )}
+                  style={{
+                    height: listening
+                      ? `${4 + Math.min(1, level * factor) * 14}px`
+                      : state === "speaking"
+                        ? `${6 + (i % 3) * 3}px`
+                        : "4px",
+                  }}
+                />
+              ))}
+            </div>
           </div>
           <p className="text-[10px] tracking-wide text-slate-600">
             Enter to send · hold mic or <kbd className="rounded bg-slate-800/80 px-1 py-0.5 text-slate-400">Copilot</kbd> to talk
