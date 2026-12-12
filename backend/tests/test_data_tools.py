@@ -53,6 +53,10 @@ class DataToolTests(unittest.TestCase):
         self.assertEqual(tools._track_list(["A", " B "]), ["A", "B"])
         self.assertEqual(tools._track_list("A\nB; C"), ["A", "B", "C"])
         self.assertEqual(tools._track_list("A, B"), ["A", "B"])
+        self.assertEqual(
+            tools._track_list(["Header\n1. Song A\n2. Song B"]),
+            ["Song A", "Song B"],
+        )
         self.assertEqual(tools._track_list(None), [])
 
     def test_track_list_parses_json_objects_from_models(self) -> None:

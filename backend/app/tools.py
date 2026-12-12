@@ -25,7 +25,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import quote, quote_plus
 
 from .access import access, display_path
-from .db import db
+from .db import db, expand_track_entries
 from .documents import plan_named_document, save_document
 from .overlay import overlay
 
@@ -1732,9 +1732,10 @@ def _track_list(value: Any) -> list[str]:
 
     out: list[str] = []
     for item in items:
-        clean = _track_text(item)
-        if clean and not _PLACEHOLDER_TRACK.match(clean):
-            out.append(clean)
+        text = _track_text(item)
+        for clean in expand_track_entries(text):
+            if clean and not _PLACEHOLDER_TRACK.match(clean):
+                out.append(clean)
     return out
 
 
@@ -1783,9 +1784,10 @@ def _track_is_banned(track: str, banned_keys: list[str]) -> bool:
 def _playlist_playback_tracks(playlist: dict) -> tuple[list[str], int, int, int]:
     """Return playable tracks plus placeholder/banned/duplicate skip counts."""
     raw = [
-        str(track).strip()
+        part
         for track in (playlist.get("tracks") or [])
-        if str(track).strip()
+        for part in expand_track_entries(track)
+        if part
     ]
     valid = [track for track in raw if not _PLACEHOLDER_TRACK.match(track)]
     banned_keys = _never_play_keys()

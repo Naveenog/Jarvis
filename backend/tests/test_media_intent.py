@@ -121,6 +121,8 @@ class MediaIntentTests(unittest.TestCase):
             "Play the hip-hop Tamil playlist which has been saved in the backend.": "hip-hop Tamil",
             "Play the Hip Hop Tamil playlist saved in the backend.": "Hip Hop Tamil",
             "Play the playlist which is called Hip Hop Tamil.": "Hip Hop Tamil",
+            "Play the songs from the playlist Melody Tamil.": "Melody Tamil",
+            "Play all the songs from the playlist Melody Tamil.": "Melody Tamil",
         }
         for text, expected in cases.items():
             intent = classify_media_request(text)
@@ -137,7 +139,12 @@ class MediaIntentTests(unittest.TestCase):
         self.assertTrue(intent.shuffle)
 
     def test_playlist_without_name_asks_which(self) -> None:
-        for text in ("Play the playlist.", "Play the playlist on the backend."):
+        for text in (
+            "Play the playlist.",
+            "Play the playlist on the backend.",
+            "Play the songs in the playlist.",
+            "Play all the songs from the playlist.",
+        ):
             intent = classify_media_request(text)
             self.assertIsNotNone(intent, text)
             assert intent is not None

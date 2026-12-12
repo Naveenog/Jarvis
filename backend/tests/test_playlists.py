@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -54,6 +57,51 @@ class PlaylistDatabaseTests(unittest.TestCase):
             ["Kun Faya Kun A R Rahman", "other tracks to add", "remaining songs", "etc."]
         )
         self.assertEqual(tracks, ["Kun Faya Kun A R Rahman"])
+
+    def test_pasted_numbered_list_is_split_into_tracks(self) -> None:
+        blob = (
+            "Evergreen melodies\n"
+            "1. Ilaya Nila – Payanangal Mudivathillai\n"
+            "2. Mandram Vandha – Mouna Ragam\n"
+            "3. Poonkathave Thaal Thiravai – Nizhalgal"
+        )
+        playlist = self.db.create_playlist("Melody Tamil", [blob])
+        self.assertEqual(
+            playlist["tracks"],
+            [
+                "Ilaya Nila – Payanangal Mudivathillai",
+                "Mandram Vandha – Mouna Ragam",
+                "Poonkathave Thaal Thiravai – Nizhalgal",
+            ],
+        )
+
+    def test_existing_numbered_blob_is_migrated(self) -> None:
+        now = time.time()
+        con = sqlite3.connect(self.db.path)
+        with con:
+            con.execute(
+                "INSERT INTO playlists(name, tracks, created_at, updated_at) VALUES(?,?,?,?)",
+                (
+                    "Old Blob",
+                    json.dumps(["Header\n1. Song A\n2. Song B"]),
+                    now,
+                    now,
+                ),
+            )
+        con.close()
+
+        self.db._migrate()
+        self.assertEqual(
+            self.db.get_playlist("Old Blob")["tracks"], ["Song A", "Song B"]
+        )
+
+    def test_misheard_name_matches_closest_playlist(self) -> None:
+        self.db.create_playlist("Melody Tamil", ["A"])
+        self.db.create_playlist("Melody Latest", ["B"])
+        playlist = self.db.get_playlist("Melo Ritamo")
+        self.assertIsNotNone(playlist)
+        assert playlist is not None
+        self.assertEqual(playlist["name"], "Melody Tamil")
 
     def test_loose_name_matches_playlist(self) -> None:
         self.db.create_playlist("Hiphop tamil", ["A", "B"])

@@ -163,6 +163,17 @@ _PLAYLIST_LEADING = {
     "at",
     "by",
     "and",
+    "from",
+    "of",
+    "songs",
+    "song",
+    "tracks",
+    "track",
+    "music",
+    "audio",
+    "all",
+    "every",
+    "everything",
 }
 _PLAYLIST_TAIL = re.compile(
     r"\b(?:on|with|in)\s+(?:shuffle|random|repeat|loop)\b.*$", re.I

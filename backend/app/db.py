@@ -13,6 +13,60 @@ from typing import Any
 from .config import DATA_DIR
 
 
+_TRACK_BULLET = re.compile(r"^\s*(?:\d{1,3}[.)]|[-*\u2022])\s*(.+?)\s*$")
+_TRACK_HEADER_WORD = re.compile(
+    r"\b(?:melod(?:y|ies)|songs?|tracks?|playlists?|collection|mix)\b", re.I
+)
+
+
+def _looks_like_track_header(line: str) -> bool:
+    text = line.strip()
+    if not text:
+        return True
+    if text.endswith(":"):
+        return True
+    words = re.findall(r"[^\W_]+", text)
+    return len(words) <= 4 and bool(_TRACK_HEADER_WORD.search(text))
+
+
+def expand_track_entries(value: Any) -> list[str]:
+    """Split a pasted numbered list into individual track queries.
+
+    Local models and clipboard imports sometimes put a whole numbered song list
+    into one ``tracks`` item. Playing that as a single yt-dlp search always
+    fails, so expand numbered/bulleted lists here.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return []
+    if "\n" not in text and "\r" not in text:
+        return [text.strip().strip("\"'").strip()]
+
+    lines = [
+        line.strip()
+        for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if line.strip()
+    ]
+    numbered = [
+        match.group(1).strip()
+        for line in lines
+        if (match := _TRACK_BULLET.match(line))
+    ]
+    if len(numbered) >= 2:
+        entries = numbered
+    else:
+        entries = [line for line in lines if not _looks_like_track_header(line)]
+        if len(entries) < 2:
+            entries = lines
+
+    cleaned: list[str] = []
+    for entry in entries:
+        clean = entry.strip().strip("\"'").strip()
+        if clean:
+            cleaned.append(clean)
+    return cleaned or [text]
+
+
 class Database:
     _PLAYLIST_FILLER = {
         "playlist",
@@ -87,6 +141,19 @@ class Database:
                 );
                 """
             )
+            rows = self._conn.execute("SELECT id, tracks FROM playlists").fetchall()
+            for row in rows:
+                try:
+                    raw = json.loads(row["tracks"] or "[]")
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                current = [str(track) for track in raw if str(track).strip()]
+                clean = self._clean_track_list(current)
+                if clean != current:
+                    self._conn.execute(
+                        "UPDATE playlists SET tracks=? WHERE id=?",
+                        (json.dumps(clean), row["id"]),
+                    )
 
     # ---- messages -------------------------------------------------------
     def add_message(self, role: str, content: str, tool_calls: Any = None) -> None:
@@ -138,7 +205,14 @@ class Database:
 
     # ---- playlists ------------------------------------------------------
     @staticmethod
-    def _playlist_from_row(row: sqlite3.Row) -> dict:
+    def _clean_track_list(tracks: Any) -> list[str]:
+        out: list[str] = []
+        for track in tracks or []:
+            out.extend(expand_track_entries(track))
+        return out
+
+    @classmethod
+    def _playlist_from_row(cls, row: sqlite3.Row) -> dict:
         try:
             tracks = json.loads(row["tracks"] or "[]")
         except (TypeError, json.JSONDecodeError):
@@ -146,7 +220,7 @@ class Database:
         return {
             "id": int(row["id"]),
             "name": str(row["name"]),
-            "tracks": [str(track) for track in tracks if str(track).strip()],
+            "tracks": cls._clean_track_list(tracks),
             "created_at": float(row["created_at"]),
             "updated_at": float(row["updated_at"]),
         }
@@ -196,7 +270,7 @@ class Database:
             return 0.78 + 0.15 * (len(s_key) / len(q_key))
 
         ratio = SequenceMatcher(None, q_key, s_key).ratio()
-        if ratio >= 0.72:
+        if ratio >= 0.66:
             return 0.55 + 0.28 * ratio
         if q_set & s_set:
             jaccard = len(q_set & s_set) / len(q_set | s_set)
@@ -227,7 +301,7 @@ class Database:
         clean = " ".join(str(name or "").split())[:120]
         if not clean:
             raise ValueError("playlist name is required")
-        clean_tracks = [str(track).strip() for track in (tracks or []) if str(track).strip()]
+        clean_tracks = self._clean_track_list(tracks)
         now = time.time()
         existing = self.get_playlist(clean, fuzzy=False)
         with self._lock, self._conn:
@@ -284,9 +358,7 @@ class Database:
                     "Please use the exact name."
                 )
             return self.create_playlist(name, tracks)
-        merged = playlist["tracks"] + [
-            str(track).strip() for track in tracks if str(track).strip()
-        ]
+        merged = playlist["tracks"] + self._clean_track_list(tracks)
         now = time.time()
         with self._lock, self._conn:
             self._conn.execute(
