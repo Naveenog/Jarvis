@@ -141,11 +141,17 @@ async def hotkey_toggle_continuous() -> None:
         await mic.cancel()
 
 
+async def hotkey_toggle_overlay() -> None:
+    hidden = overlay.toggle_hidden()
+    log.info("Overlay %s", "hidden" if hidden else "shown")
+
+
 hotkeys = Hotkeys(
     on_ptt_start=hotkey_ptt_start,
     on_ptt_stop=hotkey_ptt_stop,
     on_ptt_cancel=hotkey_ptt_cancel,
     on_continuous_toggle=hotkey_toggle_continuous,
+    on_overlay_toggle=hotkey_toggle_overlay,
 )
 
 
@@ -160,8 +166,8 @@ async def lifespan(app: FastAPI):
         if hotkeys.start(loop):
             log.info(
                 "Global hotkeys ready: Copilot = push-to-talk, "
-                "Copilot+Right Shift = continuous; Right Alt is reserved for the "
-                "server-activation chord"
+                "Copilot+Right Shift = continuous, Copilot+H = show/hide overlay; "
+                "Right Alt is reserved for the server-activation chord"
             )
         else:
             log.warning("Global hotkeys unavailable: %s", hotkeys.error)
@@ -199,6 +205,16 @@ async def health():
         "continuous": chat.continuous,
         "hotkeys": hotkeys.running,
     }
+
+
+@app.get("/api/overlay")
+async def overlay_state():
+    return {"hidden": overlay.hidden_snapshot()}
+
+
+@app.post("/api/overlay/toggle")
+async def toggle_overlay():
+    return {"hidden": overlay.toggle_hidden()}
 
 
 @app.get("/api/models")

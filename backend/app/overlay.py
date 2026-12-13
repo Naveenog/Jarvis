@@ -40,6 +40,7 @@ class Overlay:
         self._task_kind = ""
         self._job: dict | None = None
         self._approval: dict | None = None
+        self._hidden = False
         self._updated = time.time()
         self._last_write = 0.0
         self._write()
@@ -54,6 +55,7 @@ class Overlay:
             "task_kind": self._task_kind,
             "job": dict(self._job) if self._job else None,
             "approval": dict(self._approval) if self._approval else None,
+            "hidden": self._hidden,
             "updated": round(self._updated, 3),
         }
 
@@ -112,6 +114,28 @@ class Overlay:
 
     def set_state(self, state: str) -> None:
         self.update(state=state)
+
+    def set_hidden(self, hidden: bool) -> bool:
+        """Show or hide the overlay until the user toggles it again."""
+        with self._lock:
+            value = bool(hidden)
+            if value != self._hidden:
+                self._hidden = value
+                self._updated = time.time()
+                self._write(force=True)
+            return self._hidden
+
+    def toggle_hidden(self) -> bool:
+        """Flip the manual overlay visibility and return the new hidden state."""
+        with self._lock:
+            self._hidden = not self._hidden
+            self._updated = time.time()
+            self._write(force=True)
+            return self._hidden
+
+    def hidden_snapshot(self) -> bool:
+        with self._lock:
+            return self._hidden
 
     def set_level(self, level: float) -> None:
         self.update(level=level)

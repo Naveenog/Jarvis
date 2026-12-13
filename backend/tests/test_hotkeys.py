@@ -1,6 +1,6 @@
 import unittest
 
-from app.hotkeys import KEY_F23, KEY_RIGHTALT, KEY_RIGHTSHIFT, HotkeyState
+from app.hotkeys import KEY_F23, KEY_H, KEY_RIGHTALT, KEY_RIGHTSHIFT, HotkeyState
 
 
 def press(state: HotkeyState, code: int) -> list[str]:
@@ -63,6 +63,37 @@ class HotkeyStateTests(unittest.TestCase):
         self.assertEqual(press(state, KEY_RIGHTALT), ["ptt_cancel"])
         self.assertEqual(release(state, KEY_RIGHTALT), [])
         self.assertEqual(press(state, KEY_RIGHTSHIFT), [])
+        self.assertEqual(release(state, KEY_RIGHTSHIFT), [])
+        self.assertEqual(release(state, KEY_F23), [])
+
+    def test_copilot_h_toggles_overlay_and_cancels_ptt(self) -> None:
+        state = HotkeyState()
+        self.assertEqual(press(state, KEY_F23), ["ptt_start"])
+        self.assertEqual(press(state, KEY_H), ["ptt_cancel", "overlay_toggle"])
+        self.assertEqual(release(state, KEY_H), [])
+        # Releasing Copilot must not send the cancelled PTT capture to STT.
+        self.assertEqual(release(state, KEY_F23), [])
+
+    def test_h_without_copilot_does_nothing(self) -> None:
+        state = HotkeyState()
+        self.assertEqual(press(state, KEY_H), [])
+        self.assertEqual(release(state, KEY_H), [])
+
+    def test_copilot_h_is_inert_during_activation_chord(self) -> None:
+        state = HotkeyState()
+        self.assertEqual(press(state, KEY_F23), ["ptt_start"])
+        self.assertEqual(press(state, KEY_RIGHTALT), ["ptt_cancel"])
+        self.assertEqual(press(state, KEY_H), [])
+        self.assertEqual(release(state, KEY_H), [])
+        self.assertEqual(release(state, KEY_RIGHTALT), [])
+        self.assertEqual(release(state, KEY_F23), [])
+
+    def test_copilot_h_is_inert_after_continuous_toggle(self) -> None:
+        state = HotkeyState()
+        self.assertEqual(press(state, KEY_F23), ["ptt_start"])
+        self.assertEqual(press(state, KEY_RIGHTSHIFT), ["ptt_cancel", "toggle"])
+        self.assertEqual(press(state, KEY_H), [])
+        self.assertEqual(release(state, KEY_H), [])
         self.assertEqual(release(state, KEY_RIGHTSHIFT), [])
         self.assertEqual(release(state, KEY_F23), [])
 

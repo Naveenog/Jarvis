@@ -18,6 +18,7 @@ ShellRoot {
     property var approval: null
     property string resolvingApprovalId: ""
     property bool approvalGrabWanted: false
+    property bool hidden: false
     property double nowMs: Date.now()
     property double toastStartMs: 0
     property string lastJobId: ""
@@ -44,7 +45,7 @@ ShellRoot {
         if (thinking || speaking) return false;
         return toastStartMs > 0 && (nowMs - toastStartMs) < 3200;
     }
-    readonly property bool shown: approvalActive || voiceActive || jobRunning || jobToastVisible
+    readonly property bool shown: !hidden && (approvalActive || voiceActive || jobRunning || jobToastVisible)
 
     function jobIsRunning() {
         if (!job) return false;
@@ -80,8 +81,16 @@ ShellRoot {
         if (!id || id !== resolvingApprovalId) resolvingApprovalId = "";
         // The state file is polled, so this also re-arms the focus grab if the
         // compositor released it for any reason while the decision is pending.
-        approvalGrabWanted = approvalActive;
-        if (approvalActive) approvalKeys.forceActiveFocus();
+        approvalGrabWanted = approvalActive && !hidden;
+        if (approvalActive && !hidden) approvalKeys.forceActiveFocus();
+    }
+    onHiddenChanged: {
+        if (hidden) {
+            approvalGrabWanted = false;
+        } else if (approvalActive) {
+            approvalGrabWanted = true;
+            approvalKeys.forceActiveFocus();
+        }
     }
 
     readonly property color accent: {
@@ -125,6 +134,10 @@ ShellRoot {
             "--data", JSON.stringify({ approved: approved, always: always === true })
         ];
         approvalProcess.running = true;
+    }
+
+    function openWebApp(): void {
+        webAppProcess.startDetached();
     }
 
     readonly property string title: {
@@ -231,6 +244,18 @@ ShellRoot {
         }
     }
 
+    Process {
+        id: webAppProcess
+        command: [
+            "/bin/sh", "-c",
+            "if command -v brave >/dev/null 2>&1; then brave 'http://127.0.0.1:8765/' >/dev/null 2>&1; else xdg-open 'http://127.0.0.1:8765/' >/dev/null 2>&1; fi"
+        ]
+        onExited: (exitCode, exitStatus) => {
+            if (exitCode !== 0)
+                console.log("Jarvis could not open the web app", exitCode, exitStatus);
+        }
+    }
+
     Timer {
         id: approvalResetTimer
         interval: 1600
@@ -251,6 +276,7 @@ ShellRoot {
             root.taskKind = String(data.task_kind || "");
             root.job = data.job && typeof data.job === "object" ? data.job : null;
             root.approval = data.approval && typeof data.approval === "object" ? data.approval : null;
+            root.hidden = data.hidden === true;
             root.nowMs = Date.now();
         } catch (e) {
             // A read can land between truncate and write; keep the last good state.
@@ -267,7 +293,7 @@ ShellRoot {
         exclusiveZone: 0
         WlrLayershell.namespace: "jarvis:overlay"
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: root.approvalActive ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: root.approvalActive && root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         anchors {
             bottom: true
@@ -279,13 +305,14 @@ ShellRoot {
         }
         // Keep a stable surface height so showing the approval card never
         // depends on a layer-surface resize. The transparent area is still
-        // click-through because only the approval card is in the input mask.
+        // click-through because only the visible popup is in the input mask.
         implicitHeight: 288
 
-        // The capsule stays click-through. Only the approval card takes pointer
-        // input, so the rest of the desktop remains usable.
+        // The capsule stays click-through unless it is actually shown. While
+        // shown it accepts pointer input so a double tap can open the web app;
+        // the approval card replaces it in the mask during a decision.
         mask: Region {
-            item: root.approvalActive ? approvalCard : null
+            item: root.shown ? (root.approvalActive ? approvalCard : pill) : null
         }
 
         // While a decision is pending, ask Hyprland to give this layer the
@@ -294,7 +321,7 @@ ShellRoot {
         HyprlandFocusGrab {
             id: approvalGrab
             windows: [panel]
-            active: root.approvalActive && root.approvalGrabWanted
+            active: root.approvalActive && root.shown && root.approvalGrabWanted
             onCleared: root.approvalGrabWanted = false
         }
 
@@ -545,6 +572,16 @@ ShellRoot {
                         font.pixelSize: 18
                         font.weight: Font.Bold
                     }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.PointingHandCursor
+                onDoubleClicked: {
+                    console.log("Jarvis: pill double-tap");
+                    root.openWebApp();
                 }
             }
         }

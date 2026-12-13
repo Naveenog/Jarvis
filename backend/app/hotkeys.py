@@ -17,6 +17,7 @@ log = logging.getLogger("jarvis.hotkeys")
 EV_KEY = 1
 KEY_RIGHTSHIFT = 54
 KEY_RIGHTALT = 100
+KEY_H = 35             # H, the overlay show/hide chord
 KEY_F23 = 193          # the Copilot key on this keyboard (XKB keycode 201)
 KEY_ASSISTANT = 0x247  # some keyboards/firmware expose the Copilot key as this
 COPILOT_CODES = {KEY_F23, KEY_ASSISTANT}
@@ -33,9 +34,10 @@ class HotkeyState:
     """Pure modifier/key state for the Copilot shortcuts.
 
     Copilot alone starts push-to-talk. Copilot + Right Shift toggles continuous
-    conversation. Right Alt is reserved for the external server-activation
-    chord (Copilot + Right Alt + Right Shift), so while Right Alt is held the
-    backend stays inert and cancels any PTT capture started by Copilot.
+    conversation. Copilot + H toggles the desktop overlay. Right Alt is reserved
+    for the external server-activation chord (Copilot + Right Alt + Right
+    Shift), so while Right Alt is held the backend stays inert and cancels any
+    PTT capture started by Copilot.
     """
 
     def __init__(self) -> None:
@@ -53,7 +55,8 @@ class HotkeyState:
         """Return actions for one evdev key event.
 
         Values are 1 (press), 0 (release), and 2 (autorepeat, ignored).
-        Actions are ``ptt_start``, ``ptt_stop``, ``ptt_cancel``, and ``toggle``.
+        Actions are ``ptt_start``, ``ptt_stop``, ``ptt_cancel``, ``toggle``, and
+        ``overlay_toggle``.
         """
         if value == 2:
             return []
@@ -89,6 +92,25 @@ class HotkeyState:
                 if self.ptt_active:
                     self.ptt_active = False
                     return ["ptt_cancel"]
+            return []
+
+        if code == KEY_H:
+            if (
+                down
+                and self.copilot_down
+                and not self.combo_used
+                and not (self.right_alt or self.activation_armed)
+            ):
+                # H while Copilot is held hides/unhides the popup. Treat it like
+                # the continuous chord: cancel the PTT capture so the key press
+                # never reaches speech-to-text.
+                self.combo_used = True
+                actions = []
+                if self.ptt_active:
+                    self.ptt_active = False
+                    actions.append("ptt_cancel")
+                actions.append("overlay_toggle")
+                return actions
             return []
 
         if code not in COPILOT_CODES:
@@ -129,6 +151,7 @@ class Hotkeys:
 
     Copilot alone: push-to-talk (press starts, release stops).
     Copilot + Right Shift: toggle continuous conversation.
+    Copilot + H: show or hide the desktop overlay.
 
     The combo works in either order: Right Shift then Copilot, or Copilot then
     Right Shift. If a push-to-talk capture was already started by the Copilot
@@ -148,11 +171,13 @@ class Hotkeys:
         on_ptt_stop: Callable[[], Awaitable[None]],
         on_ptt_cancel: Callable[[], Awaitable[None]],
         on_continuous_toggle: Callable[[], Awaitable[None]],
+        on_overlay_toggle: Callable[[], Awaitable[None]],
     ) -> None:
         self.on_ptt_start = on_ptt_start
         self.on_ptt_stop = on_ptt_stop
         self.on_ptt_cancel = on_ptt_cancel
         self.on_continuous_toggle = on_continuous_toggle
+        self.on_overlay_toggle = on_overlay_toggle
         self.loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -250,6 +275,9 @@ class Hotkeys:
                             self._emit(self.on_ptt_cancel)
                         elif action == "toggle":
                             toggle_if_due()
+                        elif action == "overlay_toggle":
+                            log.info("Copilot + H pressed; toggling overlay")
+                            self._emit(self.on_overlay_toggle)
 
 
 hotkeys: Hotkeys | None = None
