@@ -167,7 +167,7 @@ async def lifespan(app: FastAPI):
             log.info(
                 "Global hotkeys ready: Copilot = push-to-talk, "
                 "Copilot+Right Shift = continuous, Copilot+H = show/hide overlay; "
-                "Right Alt is reserved for the server-activation chord"
+                "Right Alt is reserved for the server start/stop chords"
             )
         else:
             log.warning("Global hotkeys unavailable: %s", hotkeys.error)

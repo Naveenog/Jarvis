@@ -35,9 +35,9 @@ class HotkeyState:
 
     Copilot alone starts push-to-talk. Copilot + Right Shift toggles continuous
     conversation. Copilot + H toggles the desktop overlay. Right Alt is reserved
-    for the external server-activation chord (Copilot + Right Alt + Right
-    Shift), so while Right Alt is held the backend stays inert and cancels any
-    PTT capture started by Copilot.
+    for the external server start/stop chords (Copilot + Right Alt + Right
+    Shift, plus Left Alt to stop), so while Right Alt is held the backend stays
+    inert and cancels any PTT capture started by Copilot.
     """
 
     def __init__(self) -> None:
@@ -66,7 +66,7 @@ class HotkeyState:
         if code == KEY_RIGHTSHIFT:
             self.right_shift = down
             if down and self.copilot_down and (self.right_alt or self.activation_armed):
-                # Part of the server-activation chord. Do not toggle
+                # Part of the server start/stop chords. Do not toggle
                 # continuous conversation or leave a PTT capture running.
                 self.combo_used = True
                 if self.ptt_active:
@@ -86,8 +86,8 @@ class HotkeyState:
         if code == KEY_RIGHTALT:
             self.right_alt = down
             if down and self.copilot_down:
-                # The activation chord uses Right Alt; drop the PTT capture and
-                # remember that this Copilot press belongs to the chord.
+                # The start/stop chords use Right Alt; drop the PTT capture and
+                # remember that this Copilot press belongs to a chord.
                 self.activation_armed = True
                 if self.ptt_active:
                     self.ptt_active = False
@@ -156,8 +156,9 @@ class Hotkeys:
     The combo works in either order: Right Shift then Copilot, or Copilot then
     Right Shift. If a push-to-talk capture was already started by the Copilot
     press, it is cancelled without transcribing before the mode flips.
-    Right Alt is reserved for the external server-activation chord
-    (Copilot + Right Alt + Right Shift); it keeps the backend inert.
+    Right Alt is reserved for the external server start/stop chords
+    (Copilot + Right Alt + Right Shift, plus Left Alt to stop); it keeps the
+    backend inert.
 
     It opens the input devices directly, so it only works when the user can read
     ``/dev/input/event*`` (usually the ``input`` group). Any failure is non-fatal

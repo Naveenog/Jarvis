@@ -29,12 +29,14 @@ sources you asked it to read; everything else remains local.
   **Copilot + Right Shift** in either order. Jarvis listens again after every reply
   until you toggle it off (the shortcut is handled by the backend, because Hyprland
   cannot tell the two Shift keys apart).
-- **Server activation** — press **Copilot + Right Alt + Right Shift** to start the
-  backend and overlay when they are not running. A small systemd user service owns
-  this chord from outside the backend, so it works while Jarvis is stopped. The
-  backend and overlay are separate user services, so restarting the hotkey listener
-  never interrupts a running Jarvis. If the backend is already healthy the chord only
-  repairs a missing overlay; it does not restart a working server.
+- **Server start/stop** — press **Copilot + Right Alt + Right Shift** to start the
+  backend and overlay when they are not running, and add **Left Alt** to stop them.
+  A small systemd user service owns both chords from outside the backend, so they
+  work while Jarvis is stopped. The backend and overlay are separate user services,
+  so restarting the hotkey listener never interrupts a running Jarvis. If the backend
+  is already healthy the start chord only repairs a missing overlay; it does not
+  restart a working server. The stop chord leaves the hotkey listener running so the
+  start chord can bring Jarvis back.
 - **On-screen presence** — a small, click-through overlay appears at the bottom of the
   focused monitor while Jarvis is listening, thinking, speaking, waiting for approval,
   running a task, or playing media. The active object stays visible until the job
@@ -148,8 +150,8 @@ start the backend another way, control the overlay separately:
 bash scripts/overlay.sh start     # also: stop, restart, status
 ```
 
-The activation shortcut uses independent systemd user services instead of `run.sh`;
-see [Server activation shortcut](#server-activation-shortcut). `run.sh` remains the
+The start/stop shortcuts use independent systemd user services instead of `run.sh`;
+see [Server start/stop shortcut](#server-startstop-shortcut). `run.sh` remains the
 simple manual/development launcher.
 
 ### Desktop overlay
@@ -212,6 +214,11 @@ Left Shift on Hyprland, which treats both as the same modifier:
   cancels a PTT capture started by the Copilot key. The chord is armed by Right Alt
   while Copilot is held, so releasing Right Alt before Right Shift still activates
   instead of accidentally toggling continuous mode.
+- **Copilot + Right Alt + Right Shift + Left Alt** — stop the Jarvis backend and
+  overlay. The stop chord is a superset of the start chord, so the listener waits
+  briefly before starting; adding Left Alt during that window cancels the start and
+  stops Jarvis instead. The hotkey listener stays running so the start chord can
+  bring Jarvis back.
 
 The listener is enabled by `[hotkeys] enabled = true` in `config.toml`. Check
 `/api/health`; it reports `"hotkeys": true` when the listener opened the devices. If
@@ -238,19 +245,22 @@ the Copilot key first stops any speech/response in progress, so it doubles as ba
 If the key does nothing, run `wev`, press the key, and use its reported keycode (XKB
 keycode, not the evdev code) in place of `201`.
 
-### Server activation shortcut
+### Server start/stop shortcut
 
-The backend listener cannot start a backend that is not running, so a separate
-systemd user service owns **Copilot + Right Alt + Right Shift**. It reads the same
-`/dev/input/event*` devices, launches `scripts/start-server.sh`, and waits for
-`/api/health` to become ready. Because the service is outside the backend, the
-shortcut works even after the server has been stopped.
+The backend listener cannot start or stop a backend that is not running, so a
+separate systemd user service owns **Copilot + Right Alt + Right Shift** (start) and
+**Copilot + Right Alt + Right Shift + Left Alt** (stop). It reads the same
+`/dev/input/event*` devices, launches `scripts/start-server.sh` or
+`scripts/stop-server.sh`, and waits for `/api/health` to become ready when starting.
+Because the service is outside the backend, the shortcuts work even after the server
+has been stopped. The stop script leaves `jarvis-hotkey.service` running so the start
+chord still works.
 
 Jarvis is split into three user services:
 
 | Unit | Purpose |
 | --- | --- |
-| `jarvis-hotkey.service` | Reads the activation chord; enabled at login. |
+| `jarvis-hotkey.service` | Reads the start/stop chords; enabled at login. |
 | `jarvis-backend.service` | Runs uvicorn directly from `backend/`. Started on demand. |
 | `jarvis-overlay.service` | Runs the Quickshell overlay with `QT_QPA_PLATFORM=wayland`. Started on demand. |
 
@@ -268,16 +278,19 @@ systemctl --user status jarvis-hotkey.service
 ```
 
 Only the hotkey listener is enabled at login. The backend and overlay are started by
-the activation chord, so a stopped Jarvis stays stopped until you ask for it. Do not
+the start chord, so a stopped Jarvis stays stopped until you ask for it. Do not
 enable `jarvis-backend.service` or `jarvis-overlay.service` unless you want Jarvis
 running permanently.
 
 `scripts/start-server.sh` starts the backend and overlay if needed, restarts a
 backend service that is active but not healthy, and repairs a missing overlay when
-the backend is already up. It is safe to run by hand:
+the backend is already up. `scripts/stop-server.sh` stops the overlay and backend
+(and reaps a manually started backend or Jarvis media player), but never stops the
+hotkey listener. Both are safe to run by hand:
 
 ```bash
 bash scripts/start-server.sh
+bash scripts/stop-server.sh
 systemctl --user status jarvis-backend.service jarvis-overlay.service
 ```
 
@@ -314,7 +327,7 @@ Edit `config.toml`, then restart the backend.
 | `tts.en_voice` / `tts.ta_voice` | see file | Piper voices in `voices/` |
 | `tools.allowed_roots` | `["~"]` | Always-available roots; writes still ask for approval |
 | `tools.approval_timeout_seconds` | `120` | Timeout = deny |
-| `hotkeys.enabled` | `true` | Read `/dev/input` for Copilot / Copilot+Right Shift; Right Alt is reserved for server activation |
+| `hotkeys.enabled` | `true` | Read `/dev/input` for Copilot / Copilot+Right Shift; Right Alt is reserved for the server start/stop chords |
 
 `medium` is the default because it handles Tamil names and quiet speech better than
 `small`; on a CPU it takes roughly 2-3 seconds for a short push-to-talk clip with
@@ -361,7 +374,7 @@ normal latency target.
 ### Continuous conversation
 
 Toggle it with the **continuous** button in the header or **Copilot + Right Shift**
-(either order; Right Alt is reserved for the separate server-activation chord). The
+(either order; Right Alt is reserved for the separate server start/stop chords). The
 backend keeps a single flag, exposes it over `/api/continuous` and
 the WebSocket, and broadcasts changes to every connected UI. Turning it on starts
 listening immediately; turning it off cancels the current capture without sending
@@ -649,7 +662,7 @@ jarvis/
 ├─ voices/              Piper models (downloaded)
 ├─ models/whisper/      faster-whisper cache
 ├─ data/jarvis.db       conversations, memory, audit
-└─ scripts/             setup, dev, run, overlay, server activation hotkey, voices,
+└─ scripts/             setup, dev, run, overlay, server start/stop hotkey, voices,
                         mic gain, Hyprland binds, systemd user units
 ```
 
@@ -713,12 +726,13 @@ happening, check the backend log for a slow provider or tool, then
 `systemctl --user restart jarvis-backend.service`. A pending approval does not time out
 here; it waits for the popup or `tools.approval_timeout_seconds`.
 
-**The activation chord starts nothing** — the listener is separate from the backend:
+**A server start/stop chord does nothing** — the listener is separate from the backend:
 
 ```bash
 systemctl --user status jarvis-hotkey.service
 journalctl --user -u jarvis-hotkey.service -n 50
-bash scripts/start-server.sh          # same script the chord runs
+bash scripts/start-server.sh          # same script the start chord runs
+bash scripts/stop-server.sh           # same script the stop chord runs
 systemctl --user status jarvis-backend.service jarvis-overlay.service
 ```
 
@@ -726,10 +740,10 @@ Make sure all three unit symlinks exist and `daemon-reload` was run after editin
 The listener needs read access to `/dev/input/event*` (the `input` group).
 
 **A hotkey does nothing while Jarvis is running** — push-to-talk and continuous mode
-are handled by the backend listener, not the activation service. Check `/api/health`
-reports `"hotkeys": true`, and check your group membership. If the backend is stopped,
-use the activation chord first. The Hyprland fallback only supports push-to-talk and
-continuous mode must then be toggled by hand.
+are handled by the backend listener, not the external start/stop service. Check
+`/api/health` reports `"hotkeys": true`, and check your group membership. If the
+backend is stopped, use the start chord first. The Hyprland fallback only supports
+push-to-talk and continuous mode must then be toggled by hand.
 
 **Overlay does not appear** — check the overlay service and its log:
 

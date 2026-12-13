@@ -4,7 +4,7 @@
 # By default Jarvis reads /dev/input directly so it can tell the two Shift keys
 # apart. That is what makes "Copilot + Right Shift" work as the continuous
 # conversation toggle, and it lets the external jarvis-hotkey.service reserve
-# Copilot + Right Alt + Right Shift for server activation. In that mode the
+# Copilot + Right Alt + Right Shift for starting/stopping the server. In that mode the
 # Hyprland binds must be removed or the Copilot key would start push-to-talk twice.
 #
 #   scripts/hypr-binds.sh            remove the fallback binds (default)

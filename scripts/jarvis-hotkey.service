@@ -1,5 +1,5 @@
 [Unit]
-Description=Jarvis activation hotkey (Copilot + Right Alt + Right Shift)
+Description=Jarvis start/stop hotkey (Copilot + Right Alt + Right Shift, + Left Alt to stop)
 After=graphical-session.target
 
 [Service]
