@@ -427,8 +427,8 @@ ShellRoot {
 
                     Image {
                         anchors.centerIn: parent
-                        width: 22
-                        height: 22
+                        width: 27
+                        height: 27
                         source: "logo-white.png"
                         fillMode: Image.PreserveAspectFit
                         smooth: true

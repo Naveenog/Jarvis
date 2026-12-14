@@ -111,7 +111,7 @@ export default function App() {
           src="/logo-white.png"
           alt=""
           aria-hidden="true"
-          className="h-[min(52vw,420px)] w-[min(52vw,420px)] select-none object-contain opacity-[0.035]"
+          className="h-[min(58vw,480px)] w-[min(58vw,480px)] select-none object-contain opacity-[0.035]"
           draggable={false}
         />
       </div>
@@ -119,11 +119,11 @@ export default function App() {
       {/* header */}
       <header className="relative z-10 flex flex-wrap items-center gap-3 border-b border-cyan-400/10 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="relative grid h-9 w-9 place-items-center">
+          <div className="relative grid h-11 w-11 place-items-center">
             <img
               src="/logo-white.png"
               alt="Jarvis logo"
-              className="h-9 w-9 object-contain drop-shadow-[0_0_10px_rgba(103,232,249,0.18)]"
+              className="h-11 w-11 object-contain drop-shadow-[0_0_10px_rgba(103,232,249,0.18)]"
               draggable={false}
             />
           </div>
