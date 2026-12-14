@@ -3352,7 +3352,7 @@ _AUTO_APPROVE_FILE_TOOLS = {"write_file", "edit_file"}
 def _approval_args(tool_name: str, args: dict) -> dict:
     """Normalise arguments that mean the same thing for "Always approve".
 
-    The model sometimes includes ``cwd: "/home/user"`` and sometimes omits it
+    The model sometimes includes ``cwd: "~"`` and sometimes omits it
     or writes ``~``. Those are the same command, so they should not create a
     different remembered approval.
     """

@@ -925,7 +925,7 @@ class AccessManager:
             short = target[:160] + ("…" if len(target) > 160 else "")
             return (
                 f"I couldn't find '{short}'. Say the exact path, for example: "
-                "I give you access to /home/user/projects/myapp.",
+                "I give you access to ~/projects/myapp.",
                 "",
             )
 

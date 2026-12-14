@@ -420,12 +420,12 @@ commands still always require approval.
 
 Jarvis starts with `tools.allowed_roots` (home by default) available for reading, but
 writes there ask for approval. The current account is always used for home paths:
-Jarvis is told the real username and home directory and must
-not substitute a placeholder such as `/home/user`. To work in another folder, grant it
-by voice or from the **File access** card in the right sidebar:
+Jarvis is told the real username and home directory and must not substitute a
+placeholder such as `/home/user`. To work in another folder, grant it by voice or
+from the **File access** card in the right sidebar:
 
 ```text
-I give you access to /home/user/projects/myapp
+I give you access to ~/projects/myapp
 I give you access to ~/Documents/notes.md
 I give you read access to /mnt/archive
 I revoke access to /mnt/archive
