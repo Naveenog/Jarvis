@@ -422,10 +422,18 @@ ShellRoot {
                         width: 24
                         height: 24
                         radius: 12
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: root.accent }
-                            GradientStop { position: 1; color: Qt.darker(root.accent, 2.3) }
-                        }
+                        color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
+                    }
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        source: "logo-white.png"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        opacity: 0.96
                     }
                 }
 

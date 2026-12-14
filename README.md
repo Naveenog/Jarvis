@@ -8,6 +8,11 @@ Audio, transcripts, model calls, and tool execution stay on this machine. When y
 ask for web research, Jarvis sends the search query to a search engine and fetches the
 sources you asked it to read; everything else remains local.
 
+The company logo is bundled with the app: the web UI uses the transparent white mark on
+its dark background (with a faint watermark behind the chat) and the transparent black
+mark as the favicon for light browser themes; the desktop popup uses the white mark. The
+assets live in `ui/public/` and `overlay/` so a fresh clone is branded out of the box.
+
 ```
 ┌──────────────────────────── Hyprland desktop ────────────────────────────┐
 │  React UI (browser)  ◄── WebSocket ──►  FastAPI backend                   │

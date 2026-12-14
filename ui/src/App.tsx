@@ -106,13 +106,26 @@ export default function App() {
       <div className="pointer-events-none absolute inset-0 grid-backdrop" />
       <div className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-cyan-500/[0.07] blur-[110px]" />
       <div className="pointer-events-none absolute bottom-0 right-0 h-[300px] w-[420px] rounded-full bg-violet-500/[0.05] blur-[110px]" />
+      <div className="pointer-events-none absolute inset-0 grid place-items-center">
+        <img
+          src="/logo-white.png"
+          alt=""
+          aria-hidden="true"
+          className="h-[min(52vw,420px)] w-[min(52vw,420px)] select-none object-contain opacity-[0.035]"
+          draggable={false}
+        />
+      </div>
 
       {/* header */}
       <header className="relative z-10 flex flex-wrap items-center gap-3 border-b border-cyan-400/10 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="relative grid h-8 w-8 place-items-center rounded-xl border border-cyan-300/25 bg-cyan-400/10">
-            <Activity size={15} className="text-cyan-200" />
-            <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_#67e8f9]" />
+          <div className="relative grid h-9 w-9 place-items-center">
+            <img
+              src="/logo-white.png"
+              alt="Jarvis logo"
+              className="h-9 w-9 object-contain drop-shadow-[0_0_10px_rgba(103,232,249,0.18)]"
+              draggable={false}
+            />
           </div>
           <div className="leading-tight">
             <div className="text-[13px] font-semibold tracking-[0.42em] text-slate-100">
